@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using TAE32.LLVirtualTest.Core.Entities;
 using TAE32.LLVirtualTest.Infrastructure.Data;
+using TAE32.LLVirtualTest.Infrastructure.Sdk;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 
@@ -825,54 +826,8 @@ public sealed class LlTestEngine : ILLTestEngine
 
     private static string? ResolveLlSourcePath(string? filePath, string? sdkRoot)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return null;
-        if (File.Exists(filePath)) return Path.GetFullPath(filePath);
-
-        var normalized = filePath.Replace('/', Path.DirectorySeparatorChar);
-        if (!string.IsNullOrWhiteSpace(sdkRoot))
-        {
-            var underSdk = Path.GetFullPath(Path.Combine(sdkRoot, normalized));
-            if (File.Exists(underSdk)) return underSdk;
-            var byName = Path.GetFileName(normalized);
-            try
-            {
-                var hit = Directory.EnumerateFiles(sdkRoot, byName, SearchOption.AllDirectories)
-                    .FirstOrDefault(p => p.Contains($"{Path.DirectorySeparatorChar}LL{Path.DirectorySeparatorChar}",
-                        StringComparison.OrdinalIgnoreCase));
-                if (hit is not null) return hit;
-            }
-            catch
-            {
-                /* ignore */
-            }
-        }
-
-        var dir = AppContext.BaseDirectory;
-        for (var i = 0; i < 10; i++)
-        {
-            var cand = Path.GetFullPath(Path.Combine(dir, normalized));
-            if (File.Exists(cand)) return cand;
-            var sdkContent = Path.Combine(dir, "SDKContent");
-            if (Directory.Exists(sdkContent))
-            {
-                try
-                {
-                    var hit = Directory.EnumerateFiles(sdkContent, Path.GetFileName(normalized), SearchOption.AllDirectories)
-                        .FirstOrDefault(p => p.Contains($"{Path.DirectorySeparatorChar}LL{Path.DirectorySeparatorChar}",
-                            StringComparison.OrdinalIgnoreCase));
-                    if (hit is not null) return hit;
-                }
-                catch
-                {
-                    /* ignore */
-                }
-            }
-
-            var parent = Path.GetDirectoryName(dir);
-            if (string.IsNullOrEmpty(parent) || parent == dir) break;
-            dir = parent;
-        }
-
+        if (SdkSourcePathResolver.TryResolve(filePath, sdkRoot, out var absolute))
+            return absolute;
         return null;
     }
 

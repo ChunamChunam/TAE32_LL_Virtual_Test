@@ -197,55 +197,12 @@ public sealed class LlStaticAnalysisPersistService : ILlStaticAnalysisPersistSer
 
     private static string? ResolveSourcePath(string? filePath, string? sdkRoot, string? workspace)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return null;
-        if (File.Exists(filePath)) return Path.GetFullPath(filePath);
-        var normalized = filePath.Replace('/', Path.DirectorySeparatorChar);
-        if (!string.IsNullOrWhiteSpace(sdkRoot))
-        {
-            var underSdk = Path.Combine(sdkRoot, normalized);
-            if (File.Exists(underSdk)) return underSdk;
+        if (Sdk.SdkSourcePathResolver.TryResolve(filePath, sdkRoot, out var viaSdk))
+            return viaSdk;
 
-            var fileName = Path.GetFileName(normalized);
-            var layout = Core.Sdk.SdkSeriesLayout.Discover(sdkRoot);
-            if (!string.IsNullOrWhiteSpace(layout?.LlRoot))
-            {
-                var underLl = Path.Combine(layout.LlRoot, fileName);
-                if (File.Exists(underLl)) return underLl;
-            }
-
-            // Series-aware *Driver/LL fallbacks, then G58 legacy path.
-            foreach (var drivers in new[]
-                     {
-                         Path.Combine(sdkRoot, "Drivers"),
-                         Path.Combine(sdkRoot, "SDK", "Drivers")
-                     }.Where(Directory.Exists))
-            {
-                try
-                {
-                    foreach (var llDir in Directory.EnumerateDirectories(drivers, "*_Driver", SearchOption.TopDirectoryOnly)
-                                 .Select(d => Path.Combine(d, "LL"))
-                                 .Where(Directory.Exists)
-                                 .Take(6))
-                    {
-                        var hit = Path.Combine(llDir, fileName);
-                        if (File.Exists(hit)) return hit;
-                    }
-                }
-                catch
-                {
-                    // ignore
-                }
-            }
-
-            var g58Legacy = Path.Combine(sdkRoot, "SDK", "Drivers", "TAE32G58xx_Driver", "LL", fileName);
-            if (File.Exists(g58Legacy)) return g58Legacy;
-        }
-
-        if (!string.IsNullOrWhiteSpace(workspace))
-        {
-            var underWs = Path.Combine(workspace, normalized);
-            if (File.Exists(underWs)) return underWs;
-        }
+        if (!string.IsNullOrWhiteSpace(workspace)
+            && Sdk.SdkSourcePathResolver.TryResolve(filePath, workspace, out var viaWs))
+            return viaWs;
 
         return null;
     }

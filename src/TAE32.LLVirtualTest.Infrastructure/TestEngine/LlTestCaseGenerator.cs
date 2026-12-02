@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TAE32.LLVirtualTest.Core.Entities;
 using TAE32.LLVirtualTest.Core.Parse;
 using TAE32.LLVirtualTest.Infrastructure.Data;
+using TAE32.LLVirtualTest.Infrastructure.Sdk;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 
@@ -15,6 +16,12 @@ namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 public sealed class LlTestCaseGenerator
 {
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
+
+    /// <summary>
+    /// Active SDK package root for the current generate call.
+    /// Install builds cannot discover repo SDKContent from BaseDirectory; callers must set this.
+    /// </summary>
+    private static readonly AsyncLocal<string?> CurrentSdkRoot = new();
 
     public LlTestCaseGenerator(IDbContextFactory<AppDbContext> dbFactory) => _dbFactory = dbFactory;
 
@@ -60,6 +67,26 @@ public sealed class LlTestCaseGenerator
         if (!SdkLlSourceFilter.IsInlineAvailableInSdk(fn.FilePath, fn.FunctionName))
             return Array.Empty<LlTestCaseEditModel>();
 
+        var previousSdkRoot = CurrentSdkRoot.Value;
+        CurrentSdkRoot.Value = await db.SdkProjects.AsNoTracking()
+            .Where(p => p.Id == fn.SdkProjectId)
+            .Select(p => p.SdkRootPath)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? previousSdkRoot;
+
+        try
+        {
+            return await GenerateForFunctionCoreAsync(db, fn, cancellationToken);
+        }
+        finally
+        {
+            CurrentSdkRoot.Value = previousSdkRoot;
+        }
+    }
+
+    private async Task<IReadOnlyList<LlTestCaseEditModel>> GenerateForFunctionCoreAsync(
+        AppDbContext db, LlFunction fn, CancellationToken cancellationToken)
+    {
         // One pin + one instance per LL function — do not fan out ports/pins into extra cases.
         var pinMacros = ExtractNamedMacros(fn.FilePath, "LL_GPIO_PIN_")
             .Where(x => !x.Name.EndsWith("_ALL", StringComparison.Ordinal))
@@ -8154,36 +8181,13 @@ public sealed class LlTestCaseGenerator
         if (string.IsNullOrWhiteSpace(filePath)) return null;
         if (File.Exists(filePath)) return Path.GetFullPath(filePath);
 
-        var normalized = filePath.Replace('/', Path.DirectorySeparatorChar);
-        // DB often stores repo-relative paths (SDKContent/...).
-        var dir = AppContext.BaseDirectory;
-        for (var i = 0; i < 10; i++)
-        {
-            var cand = Path.GetFullPath(Path.Combine(dir, normalized));
-            if (File.Exists(cand)) return cand;
+        // Prefer project SdkRoot (install has no repo SDKContent beside the exe).
+        if (SdkSourcePathResolver.TryResolve(filePath, CurrentSdkRoot.Value, out var viaSdk))
+            return viaSdk;
 
-            // Stale pack folder name in DB (G580x vs G58xx): search by LL file name under SDKContent.
-            var sdkContent = Path.Combine(dir, "SDKContent");
-            if (Directory.Exists(sdkContent))
-            {
-                var name = Path.GetFileName(normalized);
-                try
-                {
-                    var hit = Directory.EnumerateFiles(sdkContent, name, SearchOption.AllDirectories)
-                        .FirstOrDefault(p => p.Contains($"{Path.DirectorySeparatorChar}LL{Path.DirectorySeparatorChar}",
-                            StringComparison.OrdinalIgnoreCase));
-                    if (hit is not null) return hit;
-                }
-                catch
-                {
-                    /* ignore IO */
-                }
-            }
-
-            var parent = Path.GetDirectoryName(dir);
-            if (string.IsNullOrEmpty(parent) || parent == dir) break;
-            dir = parent;
-        }
+        // Dev fallback: walk BaseDirectory / cwd for SDKContent.
+        if (SdkSourcePathResolver.TryResolve(filePath, sdkRootPath: null, out var viaRepo))
+            return viaRepo;
 
         return null;
     }
