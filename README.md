@@ -26,9 +26,9 @@ dotnet run --project src\TAE32.LLVirtualTest.App
 
 ## 目录
 
-- `SDKContent/` — 原始 SDK（只读）
-- `ScanResults/` — 第一阶段权威扫描报告（勿改文件名）
-- `KnowledgeBase/` — 已确认结构基线
+- `SDKContent/` — 本地原始 SDK（只读，已 gitignore；仅跟踪 README）
+- `ScanResults/` — 本地扫描报告（已 gitignore；仅跟踪 README；勿改文件名）
+- `KnowledgeBase/` — 已确认结构基线（入库）
 - `src/` — 应用源码（按功能域：Sdk / Scan / LlParse / Register / VirtualMcu / TestEngine / TestManagement / AppShell）
 - `tests/` — 测试（与功能域对齐）
 - `data/` — SQLite 与日志（运行后生成）

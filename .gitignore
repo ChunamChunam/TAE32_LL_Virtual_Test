@@ -1,3 +1,9 @@
+## Local SDK + scan dumps (keep on disk; do not version)
+/SDKContent/
+!/SDKContent/README.md
+/ScanResults/
+!/ScanResults/README.md
+
 ## Build
 **/bin/
 **/obj/
