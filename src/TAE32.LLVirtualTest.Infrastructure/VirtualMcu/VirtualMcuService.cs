@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 
 namespace TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
@@ -45,8 +43,8 @@ public sealed class VirtualMcuService : IVirtualMcuService
     public async Task InitializeAsync(Guid mcuId, CancellationToken cancellationToken = default)
     {
         var runtime = Get(mcuId);
-        if (runtime.State is Core.Enums.VirtualMcuLifecycleState.Initialized
-            or Core.Enums.VirtualMcuLifecycleState.Reset)
+        if (runtime.State is Core.VirtualMcu.VirtualMcuLifecycleState.Initialized
+            or Core.VirtualMcu.VirtualMcuLifecycleState.Reset)
             return;
 
         var (_, slots) = await VirtualMcuDefinitionLoader.LoadAsync(
@@ -63,10 +61,10 @@ public sealed class VirtualMcuService : IVirtualMcuService
     {
         if (_legacyChipBoundId is Guid existing
             && _mcus.TryGetValue(existing, out var live)
-            && live.State != Core.Enums.VirtualMcuLifecycleState.Destroyed
+            && live.State != Core.VirtualMcu.VirtualMcuLifecycleState.Destroyed
             && live.ChipId == chipId)
         {
-            if (live.State == Core.Enums.VirtualMcuLifecycleState.Created)
+            if (live.State == Core.VirtualMcu.VirtualMcuLifecycleState.Created)
                 await InitializeAsync(existing, cancellationToken);
             return;
         }
@@ -104,7 +102,7 @@ public sealed class VirtualMcuService : IVirtualMcuService
     public Task<IReadOnlyList<VirtualMcuInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
         IReadOnlyList<VirtualMcuInfo> list = _mcus.Values
-            .Where(m => m.State != Core.Enums.VirtualMcuLifecycleState.Destroyed)
+            .Where(m => m.State != Core.VirtualMcu.VirtualMcuLifecycleState.Destroyed)
             .Select(m => m.ToInfo())
             .OrderBy(m => m.DisplayName)
             .ToList();
@@ -113,7 +111,7 @@ public sealed class VirtualMcuService : IVirtualMcuService
 
     public Task<VirtualMcuInfo?> GetInfoAsync(Guid mcuId, CancellationToken cancellationToken = default)
     {
-        if (!_mcus.TryGetValue(mcuId, out var m) || m.State == Core.Enums.VirtualMcuLifecycleState.Destroyed)
+        if (!_mcus.TryGetValue(mcuId, out var m) || m.State == Core.VirtualMcu.VirtualMcuLifecycleState.Destroyed)
             return Task.FromResult<VirtualMcuInfo?>(null);
         return Task.FromResult<VirtualMcuInfo?>(m.ToInfo());
     }
@@ -215,7 +213,7 @@ public sealed class VirtualMcuService : IVirtualMcuService
 
     private VirtualMcuRuntime Get(Guid mcuId)
     {
-        if (!_mcus.TryGetValue(mcuId, out var m) || m.State == Core.Enums.VirtualMcuLifecycleState.Destroyed)
+        if (!_mcus.TryGetValue(mcuId, out var m) || m.State == Core.VirtualMcu.VirtualMcuLifecycleState.Destroyed)
             throw new KeyNotFoundException($"虚拟 MCU 不存在: {mcuId}");
         return m;
     }

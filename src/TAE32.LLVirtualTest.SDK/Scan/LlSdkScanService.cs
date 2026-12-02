@@ -3,8 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
 using TAE32.LLVirtualTest.Core.Sdk;
 
 namespace TAE32.LLVirtualTest.SDK.Scan;

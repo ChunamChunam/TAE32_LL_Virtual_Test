@@ -37,3 +37,15 @@ Desktop.ini
 /tools/_*
 /tools/_tmp_*
 *.csx
+
+# Local probe scratch outputs (keep sources; ignore build/artifacts)
+tools/dev-scratch/**/bin/
+tools/dev-scratch/**/obj/
+tools/dev-scratch/**/load/
+tools/dev-scratch/**/*.dll
+tools/dev-scratch/**/*.pdb
+tools/dev-scratch/**/*.exe
+tools/dev-scratch/**/*.txt
+tools/dev-scratch/**/*.csv
+tools/dev-scratch/**/*.out
+tools/dev-scratch/**/*.log

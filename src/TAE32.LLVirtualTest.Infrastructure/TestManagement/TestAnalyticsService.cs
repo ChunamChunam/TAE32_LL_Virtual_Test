@@ -1,8 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestManagement;

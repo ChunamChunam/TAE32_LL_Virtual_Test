@@ -272,12 +272,21 @@ public sealed class SdkSeriesLayout
     {
         try
         {
-            return Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
+            // IgnoreInaccessible: junction/denied dirs under AppData must not throw mid-enumeration
+            // (lazy EnumerateFiles + outer try/catch alone does not catch MoveNext failures).
+            var opts = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+            return Directory.EnumerateFiles(root, pattern, opts)
                 .Where(p =>
                     !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
                     && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
                     && !p.Contains("parse_bridge", StringComparison.OrdinalIgnoreCase))
-                .Take(200);
+                .Take(200)
+                .ToList();
         }
         catch
         {

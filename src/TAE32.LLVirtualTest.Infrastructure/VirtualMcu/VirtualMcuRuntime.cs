@@ -1,7 +1,4 @@
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
-using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals;
+using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals.GPIO;
 
 namespace TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
 

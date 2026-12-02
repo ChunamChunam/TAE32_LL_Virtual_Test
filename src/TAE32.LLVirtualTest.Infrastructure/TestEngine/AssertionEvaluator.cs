@@ -1,7 +1,4 @@
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
-using VirtualAccessKind = TAE32.LLVirtualTest.Core.Enums.VirtualAccessKind;
+using VirtualAccessKind = TAE32.LLVirtualTest.Core.VirtualMcu.VirtualAccessKind;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 

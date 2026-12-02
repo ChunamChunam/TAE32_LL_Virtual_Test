@@ -8,7 +8,6 @@ using TAE32.LLVirtualTest.App.Services;
 using TAE32.LLVirtualTest.App.Views.Dialogs;
 using TAE32.LLVirtualTest.App.ViewModels;
 using TAE32.LLVirtualTest.App.ViewModels.Pages;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.Infrastructure;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 using TAE32.LLVirtualTest.Infrastructure.Logging;
@@ -131,17 +130,7 @@ public partial class App : Application
                     CREATE INDEX IF NOT EXISTS "IX_LlTestRuns_SdkProjectId_Status"
                     ON "LlTestRuns" ("SdkProjectId", "Status");
                     """);
-                // Additive columns for pre-compile LL static analysis (idempotent on SQLite).
-                foreach (var sql in new[]
-                         {
-                             """ALTER TABLE "LlTestRuns" ADD COLUMN "StaticAnalysisJson" TEXT""",
-                             """ALTER TABLE "LlFunctions" ADD COLUMN "StaticAnalysisJson" TEXT""",
-                             """ALTER TABLE "LlFunctions" ADD COLUMN "StaticAnalysisStamp" TEXT"""
-                         })
-                {
-                    try { await db.Database.ExecuteSqlRawAsync(sql); }
-                    catch { /* column already exists */ }
-                }
+                await AppDbAdditiveSchema.EnsureAsync(db);
             }
         }
         catch (Exception ex)

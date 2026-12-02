@@ -1,8 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TAE32.LLVirtualTest.Core.Entities;
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Models;
+using TAE32.LLVirtualTest.Core.Parse;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
@@ -431,10 +430,7 @@ public sealed class LlTestCaseGenerator
         if (!builtSpecial)
         {
             var live = TryReadFunctionBodyFromSource(fn.FilePath, fn.FunctionName) ?? "";
-            var refreshRead = Regex.Match(
-                live,
-                @"READ_REG\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<mem>[A-Za-z0-9_]+)\s*\)",
-                RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+            var refreshRead = LlDefMacroShapes.MatchRefreshReadReg(live);
             if (refreshRead.Success
                 && (live.Contains("__DSB", StringComparison.Ordinal)
                     || live.Contains("__ISB", StringComparison.Ordinal)
@@ -676,292 +672,234 @@ public sealed class LlTestCaseGenerator
         return cases;
     }
 
-    // Flat or nested: Inst->MEM / Inst->Master.MCR0 / Inst->PWM[(Pwmx)%N].REG.PWMCR0
-    // Clear may be bare Msk or (Xxx_Val)<<shift (JSQR ranks).
-    private static readonly Regex ModifyRegPattern = new(
-        @"MODIFY_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|Val))\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    /// <summary>Full MODIFY_REG including RHS (field-value << Pos vs pre-shifted Mask).</summary>
-    private static readonly Regex ModifyRegFullPattern = new(
-        @"MODIFY_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|Val))\b[^,]*,\s*(?<rhs>[^;]+?)\)\s*;",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// SET_BIT / CLEAR_BIT(reg-> path, MASK_Msk|_MSK) or runtime Mask param
-    /// (e.g. LL_HRPWM_MST_EnableIT(..., Mask)).
-    /// </summary>
-    // Allow (SPIx)->REG as well as SPIx->REG (common in SPI/I2C-style LL).
-    private static readonly Regex SetClearBitPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z_][A-Za-z0-9_]*)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    /// <summary>
-    /// SET/CLEAR_BIT(reg, (0x1UL &lt;&lt; (Pos &amp; 0x1fUL)) &amp; Xxx_Msk) — SYSCTRL DMARCR DRCR.
-    /// Sample Pos = lowest set bit of Msk so effective bit is non-zero.
-    /// </summary>
-    private static readonly Regex SetClearBitOneShiftPosAndMaskPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(\s*0x1(?:UL|U)?\s*<<\s*\(\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*&\s*0x1[fF](?:UL|U)?\s*\)\s*\)\s*&\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// Channel-lane: SET/CLEAR_BIT(reg, MASK_Msk &lt;&lt; ((Channel%N)*K)).
-    /// Sample Channel=0 → effective mask equals base MASK_Msk.
-    /// </summary>
-    private static readonly Regex SetClearBitChannelShiftedMaskPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)?\s*<<\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// Break-input style: SET/CLEAR_BIT(reg, MASK_Msk &amp; (MskBit &lt;&lt; MASK_Pos)).
-    /// Sample MskBit=1 (BIT(0)) → effective = Msk &amp; (1&lt;&lt;Pos).
-    /// </summary>
-    private static readonly Regex SetClearBitMskAndParamShiftPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*&\s*\(\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*<<\s*(?<pos>[A-Za-z0-9_]+_Pos)\s*\)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// SET/CLEAR_BIT(reg, ((Pwmxs) &amp; LL_*_MSK|_MASK) [&lt;&lt; Pos | &gt;&gt; n]).
-    /// Covers DMA EnableIT, HRPWM MultiPWM swap/update, MST CounterEnable.
-    /// </summary>
-    private static readonly Regex SetClearBitRuntimeAndCompositePattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*\(?\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*&\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|MASK|Val))\s*\)?(?:\s*(?:<<\s*(?<shl>[A-Za-z0-9_]+_Pos|\d+)|>>\s*(?<shr>\d+)))?\s*\)?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// Channel BIT ops: SET/CLEAR_BIT(ADCx->HIER, BIT(((Ch)%LL_ADC_CH_NUMS)))
-    /// or BIT(((Num)%N)+Xxx_Pos) / *k+Pos / nested HRPWM. Named-mask regex cannot match → draft/Skipped.
-    /// </summary>
-    private static readonly Regex SetClearBitChannelBitPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*BIT\s*\(\s*(?<bitexpr>[^;]+?)\s*\)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// REG_OFFSET + channel BIT (ADC AWD / HRPWM EE FastMode / EventBlankLatch):
-    /// SET_BIT(LL_*_REG_OFFSET(HRPWMx->Common.EECR0, (Evt_x)/5%…), BIT(((Evt_x)%5)*6+Pos))
-    /// or PWM[(Pwmx)%N].REG.EEFR0 + BIT(((Evt_x)%5)*5).
-    /// Path may include one nest of brackets; regidx backtracks to <c>), BIT</c>.
-    /// </summary>
-    private static readonly Regex SetClearBitRegOffsetChannelBitPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>(?:[^()]+|\([^()]*\))+?)\s*,\s*(?<regidx>.+?)\s*\)\s*,\s*BIT\s*\(\s*(?<bitexpr>.+)\s*\)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// ADC DMA style: SET_BIT(LL_ADC_DMA_REG_OFFSET(ADCx->TCR0, Ch%N).TCR, ADC0_TCR0_START_Msk).
-    /// </summary>
-    private static readonly Regex SetClearBitRegOffsetMemberMaskPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*\.\s*(?<mem>[A-Za-z0-9_]+)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// WRITE_REG(LL_*_REG_OFFSET(ADCx->TCR0, Ch%N).TAR, (Addr) & Xxx_Val).
-    /// </summary>
-    private static readonly Regex WriteRegOffsetMemberPattern = new(
-        @"\bWRITE_REG\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*\.\s*(?<mem>[A-Za-z0-9_]+)\s*,\s*(?<val>[^;]+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// WRITE_REG(LL_*_REG_OFFSET(ADCx->OFR0, Grp%N), (Val) & Xxx_Val) — no nested .MEM.
-    /// Also HRPWM <c>Common.BDUPR0</c> (nested path, flat word bank).
-    /// </summary>
-    private static readonly Regex WriteRegOffsetFlatPattern = new(
-        @"\bWRITE_REG\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[A-Za-z0-9_.]+)\s*,\s*(?<regidx>.+?)\)\s*,\s*(?<val>[^;]+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// MODIFY_REG(LL_*_REG_OFFSET(ADCx->TCR0, Ch%N).TCR, Xxx_Msk, rhs) — DMA CIRC/FIX etc.
-    /// </summary>
-    private static readonly Regex ModifyRegOffsetMemberPattern = new(
-        @"MODIFY_REG\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*\.\s*(?<mem>[A-Za-z0-9_]+)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*,\s*(?<rhs>[^;]+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// READ_BIT_SHIFT(LL_*_REG_OFFSET(...).MEM, Msk, Pos) — ADC DMA IsStopping etc.
-    /// </summary>
-    private static readonly Regex ReadBitShiftRegOffsetMemberPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*\.\s*(?<mem>[A-Za-z0-9_]+)\s*,\s*(?<msk>[A-Za-z0-9_]+_Msk)\s*,\s*(?<pos>[A-Za-z0-9_]+_Pos)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// READ_BIT_SHIFT(LL_*_REG_OFFSET(ADCx->OFR0, Grp%N), Msk, Pos) — GetOffset style.
-    /// </summary>
-    private static readonly Regex ReadBitShiftRegOffsetFlatPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*,\s*(?<msk>[A-Za-z0-9_]+_Msk)\s*,\s*(?<pos>[A-Za-z0-9_]+_Pos)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// READ_REG(LL_*_REG_OFFSET(ADCx->JDR0, Seq%N)) — INJ_ReadConversionData.
-    /// </summary>
-    private static readonly Regex ReadRegOffsetFlatPattern = new(
-        @"READ_REG\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// MODIFY_REG(LL_*_REG_OFFSET(HRPWMx->Common.EECR0, Evt/5%…), 0x1UL&lt;&lt;(lane+Pos), rhs).
-    /// Path may be nested; regidx/clear/rhs backtrack on commas carefully via greedy groups.
-    /// </summary>
-    private static readonly Regex ModifyRegOffsetFlatPattern = new(
-        // Path may be PWM[(Pwmx)%N].REG.EEFR0; non-greedy rhs stops at first `);` (EE_SetSrc dual).
-        @"MODIFY_REG\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>(?:[^()]+|\([^()]*\))+?)\s*,\s*(?<regidx>.+?)\s*\)\s*,\s*(?<clear>[^,]+)\s*,\s*(?<rhs>.+?)\s*\)\s*;",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>MODIFY_REG(reg->MEM, BIT(Ch%N), (Mode&amp;1)&lt;&lt;(Ch%N)) — SingleDiff style.</summary>
-    private static readonly Regex ModifyRegBitChannelPattern = new(
-        @"MODIFY_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*BIT\s*\(\s*(?<bitexpr>[^)]+?)\)\s*,\s*(?<rhs>[^;]+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// OC_SetPolarity style: MODIFY_REG(reg, (0x1UL &lt;&lt; Xxx_Pos) &lt;&lt; (Ch*k), ((Pol)&amp;0x1)&lt;&lt;(Pos+Ch*k)).
-    /// Sample Channel=0, IsOCN=0 → clear/set use base Pos bit.
-    /// </summary>
-    private static readonly Regex ModifyRegLiteralPosChannelShiftPattern = new(
-        @"MODIFY_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(\s*0x1(?:UL)?\s*<<\s*(?<pos>[A-Za-z0-9_]+_Pos)\s*\)\s*<<\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// Literal clear + field clamp/shift (no named _Msk): e.g. SetPLL0GVCO
-    /// <c>MODIFY_REG(RCUx-&gt;PLLCR, 0xc000UL, (((vco)) &amp; 0x3UL) &lt;&lt; 14UL)</c>.
-    /// Also covers <c>(((div-1) &amp; 0xfUL) &lt;&lt; 0UL)</c> (store N-1).
-    /// </summary>
-    private static readonly Regex ModifyRegLiteralClearFieldPattern = new(
-        @"MODIFY_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<clear>0x[0-9A-Fa-f]+(?:UL|U)?)\s*,\s*\(+?\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*(?:\)*\s*(?<minus>-\s*1(?:UL|U)?))?\s*\)*\s*&\s*(?<clamp>0x[0-9A-Fa-f]+(?:UL|U)?|\d+(?:UL|U)?)\s*\)*\s*<<\s*\(?(?<pos>0x[0-9A-Fa-f]+(?:UL|U)?|\d+(?:UL|U)?)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>
-    /// SET/CLEAR_BIT(LL_*_REG_OFFSET(ADCx->AWD0CR, Num%N), (Mask & Xxx_Val)).
-    /// </summary>
-    private static readonly Regex SetClearBitRegOffsetRuntimeMaskPattern = new(
-        @"\b(?<op>SET_BIT|CLEAR_BIT)\s*\(\s*LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<base>[A-Za-z0-9_]+)\s*,\s*(?<regidx>.+?)\)\s*,\s*\(\s*(?<mskparam>[A-Za-z_][A-Za-z0-9_]*)\s*&\s*(?<val>[A-Za-z0-9_]+_Val)\s*\)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>WRITE_REG(reg->path, VALUE) — VALUE may be literal or named mask macro.</summary>
-    /// <remarks>
-    /// Val uses greedy <c>[^;]+</c> so nested parens like <c>((Dbc) &amp; Xxx_Val)</c> are kept;
-    /// non-greedy previously stopped at the first <c>)</c> and dropped the clamp token.
-    /// </remarks>
-    private static readonly Regex WriteRegPattern = new(
-        @"\bWRITE_REG\s*\(\s*\(?\s*(?<inst>[A-Za-z0-9_]+)\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<val>[^;]+)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    /// <summary>(READ_BIT(reg, Msk) == 0) ? 1UL : 0UL — IsAllChannelDisabled style (requires ?1).</summary>
-    private static readonly Regex ReadBitEqZeroBoolPattern = new(
-        @"\(\s*READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)\s*==\s*0(?:UL)?\s*\)\s*\?\s*1",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    // 3+ segment chip masks: ADC0_CR_OEN_Msk and HRPWM_MST_MCR1_BDMADIS_Msk.
+    // ll_def macros: balanced-paren split via Core.Parse.LlDefMacroShapes (not whole-call regex).
+    // Kept small regexes for non-macro helpers only.
     private static readonly Regex ChipFieldMskToken = new(
         @"\b(?<tok>[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+_Msk)\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    // Flat ADCx->CR or nested HRPWMx->Master.MCR1 / (SPIx)->ENABLE.
-    // Mask may be chip *_Msk, LL_*_MSK composite, or literal 0x3fffffffUL (SLV DMAUR).
-    private static readonly Regex ReadBitShiftPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>0x[0-9A-Fa-f]+(?:UL|U)?|[A-Za-z0-9_]+_(?:Msk|MSK))\s*,\s*(?<pos>0x[0-9A-Fa-f]+(?:UL|U)?|\d+|[A-Za-z0-9_]+_Pos)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    /// <summary>
-    /// Scalar Extract: READ_BIT_SHIFT(Info, Xxx_Msk, Xxx_Pos|POSITION_VAL(Msk)) — no peri register path.
-    /// </summary>
-    private static readonly Regex ReadBitShiftScalarPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*(?<src>[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*,\s*(?:(?<pos>[A-Za-z0-9_]+_Pos)|POSITION_VAL\s*\(\s*\k<msk>\s*\))\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    /// <summary>
-    /// Scalar Extract bool: !!READ_BIT(Info, LL_*_MSK) / (READ_BIT(Info, Msk) ? 1 : 0).
-    /// </summary>
-    private static readonly Regex ReadBitScalarMaskPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*(?<src>[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    /// <summary>sizeof(CANx-&gt;TBUFDT) style FIFO byte-size getters.</summary>
     private static readonly Regex SizeofMemberPattern = new(
         @"sizeof\s*\(\s*(?:\(\s*)?[A-Za-z0-9_]+\s*(?:\)\s*)?->\s*(?<mem>[A-Za-z_][A-Za-z0-9_]*)\s*\)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    /// <summary>
-    /// Insert*: *tmp &amp;= ~MSK; *tmp |= val; — host uint32_t* buffer RMW.
-    /// </summary>
     private static readonly Regex InsertHostWordMaskPattern = new(
         @"\*\s*tmp\s*&=\s*~\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*;",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    /// <summary>
-    /// READ_BIT_SHIFT(reg, Msk &lt;&lt; (Ch*k), Pos + (Ch*k)) — Channel=0 → base field.
-    /// </summary>
-    private static readonly Regex ReadBitShiftChannelShiftedMaskPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*(?<msk>[A-Za-z0-9_]+_Msk)\s*\)?\s*<<\s*\([^,]+,\s*\(\s*(?<pos>[A-Za-z0-9_]+_Pos)\s*\+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    // Compatibility facades — same call sites as former Regex fields.
+    private static class ModifyRegPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyReg(t);
+        public static bool IsMatch(string? t) => LlDefMacroShapes.HasModifyReg(t);
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesModifyReg(t);
+    }
 
-    /// <summary>
-    /// READ_BIT(reg, Msk &lt;&lt; (Ch*k)) ? 1 : 0 — Channel=0 → base mask boolean.
-    /// </summary>
-    private static readonly Regex ReadBitChannelShiftedMaskPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)?\s*<<\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static class ModifyRegFullPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegFull(t);
+    }
 
-    /// <summary>
-    /// !!READ_BIT(reg, ((Pwmxs)&amp;LL_*_MSK|_MASK) [&lt;&lt; Pos | &gt;&gt; n])) — MultiPWM busy/update.
-    /// </summary>
-    private static readonly Regex ReadBitRuntimeAndCompositePattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*\(?\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*&\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|MASK|Val))\s*\)?(?:\s*(?:<<\s*(?<shl>[A-Za-z0-9_]+_Pos|\d+)|>>\s*(?<shr>\d+)))?\s*\)?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static class SetClearBitPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearStandard(t);
+        public static bool IsMatch(string? t) => LlDefMacroShapes.HasStandardSetClear(t);
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesSetClearStandard(t);
+    }
 
-    /// <summary>
-    /// !!READ_BIT_SHIFT(reg, ((Pwmxs)&amp;MASK)&lt;&lt;Pos, Pos) — IsMultiPWMCountersResetting.
-    /// </summary>
-    private static readonly Regex ReadBitShiftRuntimeAndCompositePattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*\(?\s*\(?\s*(?<param>[A-Za-z_][A-Za-z0-9_]*)\s*\)?\s*&\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|MASK|Val))\s*\)?(?:\s*(?:<<\s*(?<shl>[A-Za-z0-9_]+_Pos|\d+)|>>\s*(?<shr>\d+)))?\s*,\s*(?<pos>[A-Za-z0-9_]+_Pos)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static class SetClearBitOneShiftPosAndMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearOneShiftPosAndMask(t);
+    }
 
-    /// <summary>Channel flag: READ_BIT_SHIFT(ADCx->DISR, BIT(((Ch)%N)), ((Ch)%M)).</summary>
-    private static readonly Regex ReadBitShiftChannelBitPattern = new(
-        @"READ_BIT_SHIFT\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*BIT\s*\(",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitChannelShiftedMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearChannelShiftedMask(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
 
-    /// <summary>
-    /// Field getter written as (READ_BIT(reg->MEM, Xxx_Msk) >> Xxx_Pos) — common in WWDG/IWDG/UART/etc.
-    /// Equivalent to READ_BIT_SHIFT for expected-value generation.
-    /// </summary>
-    private static readonly Regex ReadBitThenShiftPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z0-9_]+_Msk)\s*\)\s*>>\s*(?<pos>[A-Za-z0-9_]+_Pos)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitMskAndParamShiftPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearMskAndParamShift(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
 
-    // READ_BIT(..._Msk|_MSK) — boolean (? 1UL) or masked-return (AllIntPnd_Get / IT_FLAG_MSK).
-    private static readonly Regex ReadBitMaskPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitRuntimeAndCompositePattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearRuntimeAndComposite(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
 
-    /// <summary>
-    /// READ_BIT(reg, A_Msk | B_Msk) boolean — IsConversionRunning style.
-    /// </summary>
-    private static readonly Regex ReadBitOrMaskBoolPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<mskexpr>[^)]+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitChannelBitPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearChannelBit(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesSetClearChannelBit(t);
+    }
 
-    /// <summary>
-    /// IsEnabledIT-style: (READ_BIT(reg, Mask) == (Mask)) ? 1UL : 0UL — Mask is a runtime param.
-    /// </summary>
-    private static readonly Regex ReadBitParamEqBoolPattern = new(
-        @"READ_BIT(?!_SHIFT)\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>[^,]+?)\s*,\s*(?<msk>[A-Za-z_][A-Za-z0-9_]*)\s*\)\s*==\s*\(\s*\k<msk>\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitRegOffsetChannelBitPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearRegOffsetChannelBit(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesSetClearRegOffsetChannelBit(t);
+    }
 
-    // Kept name for CollectBody* callers.
-    private static readonly Regex ReadBitBoolPattern = ReadBitMaskPattern;
+    private static class SetClearBitRegOffsetMemberMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearRegOffsetMemberMask(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
 
-    /// <summary>
-    /// READ_REG path may contain one level of nested parens (PWM[(Pwmx)%N].REG.CMPAR).
-    /// Do not stop at the first ')' — that used to yield leaf=Pwmx and missing-register fails.
-    /// </summary>
-    private static readonly Regex ReadRegPattern = new(
-        @"READ_REG\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>(?:[^()]+|\([^()]*\))+?)\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static class SetClearBitRegOffsetRuntimeMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchSetClearRegOffsetRuntimeMask(t);
+    }
 
-    /// <summary>
-    /// READ_REG(CANx-&gt;RBUFDT[((Num)%N)]) — nested casts beyond one-paren ReadRegPattern.
-    /// </summary>
-    private static readonly Regex ReadRegBareArrayPattern = new(
-        @"READ_REG\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<arr>[A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(?<idx>.+?)\s*\]\s*\)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static class WriteRegOffsetMemberPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchWriteRegOffsetMember(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
+
+    private static class WriteRegOffsetFlatPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchWriteRegOffsetFlat(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
+
+    private static class WriteRegPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchWriteReg(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesWriteReg(t);
+    }
+
+    private static class ModifyRegOffsetMemberPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegOffsetMember(t);
+    }
+
+    private static class ModifyRegOffsetFlatPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegOffsetFlat(t);
+    }
+
+    private static class ModifyRegBitChannelPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegBitChannel(t);
+    }
+
+    private static class ModifyRegLiteralPosChannelShiftPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegLiteralPosChannelShift(t);
+    }
+
+    private static class ModifyRegLiteralClearFieldPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegLiteralClearField(t);
+    }
+
+    private static class ReadBitEqZeroBoolPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitEqZeroBool(t);
+    }
+
+    private static class ReadBitShiftPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShift(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesReadBitShift(t);
+    }
+
+    private static class ReadBitShiftScalarPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftScalar(t);
+    }
+
+    private static class ReadBitScalarMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitScalarMask(t);
+    }
+
+    private static class ReadBitShiftRegOffsetMemberPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftRegOffsetMember(t);
+    }
+
+    private static class ReadBitShiftRegOffsetFlatPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftRegOffsetFlat(t);
+    }
+
+    private static class ReadBitShiftChannelShiftedMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftChannelShiftedMask(t);
+    }
+
+    private static class ReadBitChannelShiftedMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitChannelShiftedMask(t);
+    }
+
+    private static class ReadBitRuntimeAndCompositePattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitRuntimeAndComposite(t);
+    }
+
+    private static class ReadBitShiftRuntimeAndCompositePattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftRuntimeAndComposite(t);
+    }
+
+    private static class ReadBitShiftChannelBitPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitShiftChannelBit(t);
+    }
+
+    private static class ReadBitThenShiftPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitThenShift(t);
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesReadBitThenShift(t);
+    }
+
+    private static class ReadBitMaskPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitMask(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesReadBitMask(t);
+    }
+
+    private static class ReadBitOrMaskBoolPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitOrMaskBool(t);
+    }
+
+    private static class ReadBitParamEqBoolPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitParamEqBool(t);
+    }
+
+    private static class ReadBitBoolPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadBitMask(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesReadBitMask(t);
+    }
+
+    private static class ReadRegPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadReg(t);
+        public static bool IsMatch(string? t) => Match(t).Success;
+    }
+
+    private static class ReadRegBareArrayPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadRegBareArray(t);
+    }
+
+    private static class ReadRegOffsetFlatPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchReadRegOffsetFlat(t);
+    }
 
     /// <summary>
     /// SET_BIT / CLEAR_BIT / WRITE_REG → write monitoring for all modules (incl. Enable/Disable).
@@ -995,16 +933,7 @@ public sealed class LlTestCaseGenerator
         // stale/wrong LlRegisterAccesses (e.g. DisablePWM2 attributed as CEN1).
         var candidates = new List<string>();
         var liveHasBitOp = !string.IsNullOrWhiteSpace(liveBody)
-                           && (SetClearBitPattern.IsMatch(liveBody)
-                               || SetClearBitChannelShiftedMaskPattern.IsMatch(liveBody)
-                               || SetClearBitMskAndParamShiftPattern.IsMatch(liveBody)
-                               || SetClearBitRuntimeAndCompositePattern.IsMatch(liveBody)
-                               || SetClearBitChannelBitPattern.IsMatch(liveBody)
-                               || SetClearBitRegOffsetChannelBitPattern.IsMatch(liveBody)
-                               || SetClearBitRegOffsetMemberMaskPattern.IsMatch(liveBody)
-                               || WriteRegOffsetMemberPattern.IsMatch(liveBody)
-                               || WriteRegOffsetFlatPattern.IsMatch(liveBody)
-                               || WriteRegPattern.IsMatch(liveBody));
+                           && LlDefMacroShapes.HasSetClearOrWrite(liveBody);
         // Live body is MODIFY-only (e.g. SetRxSCLStretchMode): do not fall back to stale
         // LlRegisterAccesses SET_BIT attributions from sibling Enable* helpers.
         var liveModifyOnly = !string.IsNullOrWhiteSpace(liveBody)
@@ -1383,7 +1312,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match channelBit,
+        MacroCapture channelBit,
         bool isRegOffset)
     {
         var results = new List<LlTestCaseEditModel>();
@@ -1523,7 +1452,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match match,
+        MacroCapture match,
         CancellationToken ct)
     {
         var op = match.Groups["op"].Value.ToUpperInvariant();
@@ -1603,7 +1532,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match match,
+        MacroCapture match,
         CancellationToken ct)
     {
         var op = match.Groups["op"].Value.ToUpperInvariant();
@@ -1727,7 +1656,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match match,
+        MacroCapture match,
         bool isShift,
         CancellationToken ct)
     {
@@ -2395,7 +2324,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match match,
+        MacroCapture match,
         CancellationToken ct)
     {
         var op = match.Groups["op"].Value.ToUpperInvariant();
@@ -2489,7 +2418,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match match,
+        MacroCapture match,
         CancellationToken ct)
     {
         var op = match.Groups["op"].Value.ToUpperInvariant();
@@ -3101,7 +3030,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match m,
+        MacroCapture m,
         bool flatNoLeaf,
         CancellationToken ct)
     {
@@ -3172,7 +3101,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match m,
+        MacroCapture m,
         CancellationToken ct)
     {
         _ = db;
@@ -3247,7 +3176,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match m,
+        MacroCapture m,
         CancellationToken ct,
         bool flatNoLeaf = false)
     {
@@ -3449,7 +3378,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match m,
+        MacroCapture m,
         CancellationToken ct)
     {
         var op = m.Groups["op"].Value.ToUpperInvariant();
@@ -3508,7 +3437,7 @@ public sealed class LlTestCaseGenerator
         LlFunction fn,
         string instance,
         List<LlTestParameterValue> baseParams,
-        Match m,
+        MacroCapture m,
         CancellationToken ct,
         bool flatNoLeaf = false)
     {
@@ -5049,7 +4978,7 @@ public sealed class LlTestCaseGenerator
         return score;
     }
 
-    private static string PathLeaf(Match m)
+    private static string PathLeaf(MacroCapture m)
     {
         if (m.Groups["path"].Success && TryParseRegAccessPath(m.Groups["path"].Value, out var parsed))
             return parsed.LeafMember;
@@ -5505,7 +5434,7 @@ public sealed class LlTestCaseGenerator
         }
 
         var liveFull = ModifyRegFullPattern.Match(liveBody);
-        Match? simple = null;
+        MacroCapture? simple = null;
         if (!liveFull.Success)
         {
             simple = ModifyRegPattern.Match(liveBody);
@@ -8797,53 +8726,14 @@ public sealed class LlTestCaseGenerator
         return mask & ~(mask - 1u);
     }
 
-    private static Match MatchPreferredSetClear(string text, string functionName)
-    {
-        var matches = SetClearBitPattern.Matches(text);
-        if (matches.Count == 0)
-            return SetClearBitPattern.Match(text);
-        if (matches.Count == 1)
-            return matches[0];
-
-        var wantSet = functionName.Contains("Enable", StringComparison.OrdinalIgnoreCase)
-                      && !functionName.Contains("Disable", StringComparison.OrdinalIgnoreCase);
-        var wantClear = functionName.Contains("Disable", StringComparison.OrdinalIgnoreCase)
-                        || functionName.Contains("Reset", StringComparison.OrdinalIgnoreCase);
-        foreach (Match m in matches)
-        {
-            var op = m.Groups["op"].Value;
-            if (wantSet && op.Equals("SET_BIT", StringComparison.OrdinalIgnoreCase))
-                return m;
-            if (wantClear && op.Equals("CLEAR_BIT", StringComparison.OrdinalIgnoreCase))
-                return m;
-        }
-
-        return matches[^1];
-    }
+    private static MacroCapture MatchPreferredSetClear(string text, string functionName)
+        => LlDefMacroShapes.MatchPreferredSetClear(text, functionName);
 
     /// <summary>
     /// Prefer last WRITE_REG when several target the same path (Unlock KEY1→KEY2 sticky).
     /// </summary>
-    private static Match MatchPreferredWriteReg(string text)
-    {
-        var matches = WriteRegPattern.Matches(text);
-        if (matches.Count == 0)
-            return WriteRegPattern.Match(text);
-        if (matches.Count == 1)
-            return matches[0];
-
-        var last = matches[^1];
-        var lastPath = last.Groups["path"].Value.Trim();
-        var samePath = 0;
-        foreach (Match m in matches)
-        {
-            if (string.Equals(
-                    m.Groups["path"].Value.Trim(), lastPath, StringComparison.OrdinalIgnoreCase))
-                samePath++;
-        }
-
-        return samePath >= 2 ? last : matches[0];
-    }
+    private static MacroCapture MatchPreferredWriteReg(string text)
+        => LlDefMacroShapes.MatchPreferredWriteReg(text);
 
     private static bool IsCompileTimeMaskToken(string? token)
         => !string.IsNullOrWhiteSpace(token)
@@ -9006,8 +8896,14 @@ public sealed class LlTestCaseGenerator
 
             var typeDef = refMatch.Groups["td"].Value;
 
-            // Prefer first single-bit #define under /** @name TypeDef */
+            // Prefer first single-bit #define under /** @name TypeDef */ or beside `#define TypeDef`.
             var nameIdx = text.IndexOf($"@name {typeDef}", StringComparison.Ordinal);
+            if (nameIdx < 0)
+            {
+                var defIdx = text.IndexOf($"#define {typeDef}", StringComparison.Ordinal);
+                if (defIdx >= 0) nameIdx = defIdx;
+            }
+
             if (nameIdx >= 0)
             {
                 var chunkLen = Math.Min(4000, text.Length - nameIdx);
@@ -9065,19 +8961,32 @@ public sealed class LlTestCaseGenerator
                 }
             }
 
-            // Fallback: LL_ADC_IER_ITEnMskTypeDef → LL_ADC_IER_IT_EN_MSK (and similar).
-            string? aggregate = null;
+            // Fallback aggregates: LL_ADC_IER_ITEnMskTypeDef → LL_ADC_IER_IT_EN_MSK.
+            // HRPWM uses LL_HRPWM_MDIER_MST_IT_EN_MSK (MST/MDIER order swapped vs TypeDef).
+            var aggregates = new List<string>();
             if (typeDef.EndsWith("ITEnMskTypeDef", StringComparison.OrdinalIgnoreCase))
-                aggregate = typeDef[..^"ITEnMskTypeDef".Length] + "IT_EN_MSK";
+            {
+                var stem = typeDef[..^"ITEnMskTypeDef".Length];
+                aggregates.Add(stem + "IT_EN_MSK");
+                var swap = Regex.Replace(
+                    stem,
+                    @"^(LL_HRPWM_)(MST_|SLV_|COM_)(MDIER_|PWMDIER_|IER_|MISR_)$",
+                    "$1$3$2",
+                    RegexOptions.IgnoreCase);
+                if (!swap.Equals(stem, StringComparison.OrdinalIgnoreCase))
+                    aggregates.Add(swap + "IT_EN_MSK");
+            }
             else if (typeDef.EndsWith("ITPendingMskTypeDef", StringComparison.OrdinalIgnoreCase))
-                aggregate = typeDef[..^"ITPendingMskTypeDef".Length] + "IT_FLAG_MSK";
+                aggregates.Add(typeDef[..^"ITPendingMskTypeDef".Length] + "IT_FLAG_MSK");
             else if (typeDef.EndsWith("DmaEnMskTypeDef", StringComparison.OrdinalIgnoreCase))
-                aggregate = typeDef[..^"DmaEnMskTypeDef".Length] + "DMA_EN_MSK";
+                aggregates.Add(typeDef[..^"DmaEnMskTypeDef".Length] + "DMA_EN_MSK");
 
-            if (aggregate is not null)
+            foreach (var aggregate in aggregates)
             {
                 // Composite LL_*_IT_EN_MSK = (A_Msk | B_Msk | …) has no hex literal — OR chip tokens.
                 var expanded = ExpandDefineBody(filePath, aggregate) ?? "";
+                bits = 0;
+                chipMskToken = null;
                 foreach (Match tok in ChipFieldMskToken.Matches(expanded))
                 {
                     if (TryParseUintDefineFromFileCandidates(filePath, tok.Groups["tok"].Value, out var bit)
@@ -9531,7 +9440,7 @@ public sealed class LlTestCaseGenerator
                 });
             }
 
-            foreach (Match m in SetClearBitPattern.Matches(body))
+            foreach (var m in SetClearBitPattern.Matches(body))
             {
                 _ = TryParseRegAccessPath(m.Groups["path"].Value, out var path);
                 var mem = ResolveMemberAlignedToMask(
@@ -9540,7 +9449,7 @@ public sealed class LlTestCaseGenerator
                 AddWrite(mem, $"草稿内部校验：{m.Groups["op"].Value} → {mem}；{note}");
             }
 
-            foreach (Match m in ModifyRegPattern.Matches(body))
+            foreach (var m in ModifyRegPattern.Matches(body))
             {
                 _ = TryParseRegAccessPath(m.Groups["path"].Value, out var path);
                 var mem = ResolveMemberAlignedToMask(
@@ -9549,7 +9458,7 @@ public sealed class LlTestCaseGenerator
                 AddWrite(mem, $"草稿内部校验：MODIFY_REG → {mem}；{note}");
             }
 
-            foreach (Match m in WriteRegPattern.Matches(body))
+            foreach (var m in WriteRegPattern.Matches(body))
             {
                 _ = TryParseRegAccessPath(m.Groups["path"].Value, out var path);
                 var mem = string.IsNullOrEmpty(path.LeafMember)
@@ -9562,7 +9471,7 @@ public sealed class LlTestCaseGenerator
             }
 
             // SET_BIT / CLEAR_BIT with BIT(Ch) / REG_OFFSET — still enrich write target.
-            foreach (Match m in SetClearBitChannelBitPattern.Matches(body))
+            foreach (var m in SetClearBitChannelBitPattern.Matches(body))
             {
                 _ = TryParseRegAccessPath(m.Groups["path"].Value, out var path);
                 var mem = string.IsNullOrEmpty(path.LeafMember)
@@ -9571,7 +9480,7 @@ public sealed class LlTestCaseGenerator
                 AddWrite(mem, $"草稿内部校验：{m.Groups["op"].Value} BIT(Ch) → {mem}");
             }
 
-            foreach (Match m in SetClearBitRegOffsetChannelBitPattern.Matches(body))
+            foreach (var m in SetClearBitRegOffsetChannelBitPattern.Matches(body))
             {
                 var mem = m.Groups["base"].Value.Trim();
                 AddWrite(mem, $"草稿内部校验：{m.Groups["op"].Value} REG_OFFSET → {mem}");
@@ -9720,17 +9629,17 @@ public sealed class LlTestCaseGenerator
                 notes.Add($"{op}: {note}");
         }
 
-        foreach (Match m in SetClearBitPattern.Matches(body))
+        foreach (var m in SetClearBitPattern.Matches(body))
             Check(m.Groups["op"].Value, PathLeaf(m), m.Groups["msk"].Value);
-        foreach (Match m in ModifyRegPattern.Matches(body))
+        foreach (var m in ModifyRegPattern.Matches(body))
             Check("MODIFY_REG", PathLeaf(m), m.Groups["msk"].Value);
-        foreach (Match m in ReadBitShiftPattern.Matches(body))
+        foreach (var m in ReadBitShiftPattern.Matches(body))
             Check("READ_BIT_SHIFT", PathLeaf(m), m.Groups["msk"].Value);
-        foreach (Match m in ReadBitThenShiftPattern.Matches(body))
+        foreach (var m in ReadBitThenShiftPattern.Matches(body))
             Check("READ_BIT>>Pos", PathLeaf(m), m.Groups["msk"].Value);
-        foreach (Match m in ReadBitBoolPattern.Matches(body))
+        foreach (var m in ReadBitBoolPattern.Matches(body))
             Check("READ_BIT", PathLeaf(m), m.Groups["msk"].Value);
-        foreach (Match m in WriteRegPattern.Matches(body))
+        foreach (var m in WriteRegPattern.Matches(body))
         {
             var mskTok = Regex.Match(m.Groups["val"].Value, @"\b(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\b");
             if (mskTok.Success)

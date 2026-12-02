@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using TAE32.LLVirtualTest.Core.Models;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 
@@ -562,22 +561,7 @@ public static class TestHarnessGenerator
     }
 
     private static IEnumerable<string> SplitArgs(string inside)
-    {
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i < inside.Length; i++)
-        {
-            var ch = inside[i];
-            if (ch is '(' or '[' or '<') depth++;
-            else if (ch is ')' or ']' or '>') depth = Math.Max(0, depth - 1);
-            else if (ch == ',' && depth == 0)
-            {
-                yield return inside[start..i];
-                start = i + 1;
-            }
-        }
-        yield return inside[start..];
-    }
+        => TAE32.LLVirtualTest.Core.Parse.LlDefMacroCallParser.SplitCommaSeparatedArgs(inside);
 
     private static string RegexTrimSuffix(string s)
     {

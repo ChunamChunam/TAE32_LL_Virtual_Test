@@ -1,5 +1,3 @@
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Models;
 
 namespace TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
 

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using TAE32.LLVirtualTest.Core.Entities;
-using TAE32.LLVirtualTest.Core.Enums;
 
 namespace TAE32.LLVirtualTest.SDK.Register;
 

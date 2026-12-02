@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.SDK.Import;
-using TAE32.LLVirtualTest.SDK.Parse;
+using TAE32.LLVirtualTest.SDK.LlParse;
 using TAE32.LLVirtualTest.SDK.Register;
 using TAE32.LLVirtualTest.SDK.Scan;
 

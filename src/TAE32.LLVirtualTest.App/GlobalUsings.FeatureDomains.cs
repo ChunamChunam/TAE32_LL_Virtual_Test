@@ -1,0 +1,10 @@
+global using TAE32.LLVirtualTest.Core.AppShell;
+global using TAE32.LLVirtualTest.Core.Entities;
+global using TAE32.LLVirtualTest.Core.LlParse;
+global using TAE32.LLVirtualTest.Core.Parse;
+global using TAE32.LLVirtualTest.Core.Register;
+global using TAE32.LLVirtualTest.Core.Scan;
+global using TAE32.LLVirtualTest.Core.Sdk;
+global using TAE32.LLVirtualTest.Core.TestEngine;
+global using TAE32.LLVirtualTest.Core.TestManagement;
+global using TAE32.LLVirtualTest.Core.VirtualMcu;

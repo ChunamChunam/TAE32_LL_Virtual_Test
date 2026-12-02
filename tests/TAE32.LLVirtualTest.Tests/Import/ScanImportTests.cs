@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.Infrastructure;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 using TAE32.LLVirtualTest.SDK;

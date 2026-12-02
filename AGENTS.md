@@ -15,11 +15,11 @@
 
 | 阶段 | 文档 | 门禁 |
 |---|---|---|
-| 2 | `docs/Phase2_Delivery.md` | 已完成 |
-| 3 | `docs/Phase3_Delivery.md` | 已完成 |
-| 4 | `docs/Phase4_Delivery.md` | 已完成 |
-| 5 | `docs/Phase5_Delivery.md` | 已完成 |
-| 6 | `docs/Phase6_Delivery.md` | 已完成 |
-| 7 | `docs/Phase7_Delivery.md` | **已实现，等待人工确认** |
+| 2 | `docs/phases/Phase2/Phase2_Delivery.md` | 已完成 |
+| 3 | `docs/phases/Phase3/Phase3_Delivery.md` | 已完成 |
+| 4 | `docs/phases/Phase4/Phase4_Delivery.md` | 已完成 |
+| 5 | `docs/phases/Phase5/Phase5_Delivery.md` | 已完成 |
+| 6 | `docs/phases/Phase6/Phase6_Delivery.md` | 已完成 |
+| 7 | `docs/phases/Phase7/Phase7_Delivery.md` | **已实现，等待人工确认** |
 
 在用户确认第七阶段前，**不得自动进入**全外设深度模拟或完整产品化回归流水线的后续扩展阶段。

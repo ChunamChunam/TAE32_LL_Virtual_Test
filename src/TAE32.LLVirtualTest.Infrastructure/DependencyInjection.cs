@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.Infrastructure.Data;
-using TAE32.LLVirtualTest.Infrastructure.Services;
+using TAE32.LLVirtualTest.Infrastructure.Sdk;
+using TAE32.LLVirtualTest.Infrastructure.AppShell;
 using TAE32.LLVirtualTest.Infrastructure.TestEngine;
 using TAE32.LLVirtualTest.Infrastructure.TestManagement;
 using TAE32.LLVirtualTest.Infrastructure.VirtualMcu;

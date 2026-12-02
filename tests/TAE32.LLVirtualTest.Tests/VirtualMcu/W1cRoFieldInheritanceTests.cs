@@ -1,5 +1,4 @@
 using FluentAssertions;
-using TAE32.LLVirtualTest.Core.Enums;
 using TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
 
 namespace TAE32.LLVirtualTest.Tests.VirtualMcu;

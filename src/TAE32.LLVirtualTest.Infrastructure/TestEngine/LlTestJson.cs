@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using TAE32.LLVirtualTest.Core.Models;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestEngine;
 

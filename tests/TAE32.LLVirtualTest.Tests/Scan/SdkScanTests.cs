@@ -1,7 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.SDK;
 
 namespace TAE32.LLVirtualTest.Tests.Scan;
@@ -62,7 +61,7 @@ public class SdkScanTests
         }
     }
 
-    private static void AssertResult(Core.Models.SdkScanResult result, string outDir)
+    private static void AssertResult(TAE32.LLVirtualTest.Core.Scan.SdkScanResult result, string outDir)
     {
         result.Success.Should().BeTrue(result.Message);
         result.PeripheralCount.Should().BeGreaterThanOrEqualTo(20);

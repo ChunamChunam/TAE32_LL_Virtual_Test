@@ -2,9 +2,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using TAE32.LLVirtualTest.Core.Entities;
-using TAE32.LLVirtualTest.Core.Enums;
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Core.Models;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 using TAE32.LLVirtualTest.SDK.Dto;
 
@@ -31,6 +28,7 @@ public sealed class ScanImportService : IScanImportService
     public async Task<ImportResult> ImportAsync(Guid sdkProjectId, CancellationToken cancellationToken = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        await AppDbAdditiveSchema.EnsureAsync(db, cancellationToken);
 
         var project = await db.SdkProjects.FirstOrDefaultAsync(x => x.Id == sdkProjectId, cancellationToken)
             ?? throw new InvalidOperationException("SDK 项目不存在。");

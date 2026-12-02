@@ -7,12 +7,12 @@
 | 阶段 | 状态 |
 |---|---|
 | 第一阶段：真实 LL SDK 扫描 | 已完成并人工确认 → 见 `KnowledgeBase/` |
-| 第二阶段：WPF 基础框架 | 已完成 → 见 `docs/Phase2_Delivery.md` |
-| 第三阶段：LL 函数深度解析（Clang AST） | 已完成 → 见 `docs/Phase3_Delivery.md` |
-| 第四阶段：寄存器定义解析 | 已完成 → 见 `docs/Phase4_Delivery.md` |
-| 第五阶段：虚拟 MCU / 寄存器模拟 | 已完成 → 见 `docs/Phase5_Delivery.md` |
-| 第六阶段：LL 自动化测试引擎 | 已完成 → 见 `docs/Phase6_Delivery.md` |
-| 第七阶段：测试管理与报告 | 已完成，等待人工确认 → 见 `docs/Phase7_Delivery.md` |
+| 第二阶段：WPF 基础框架 | 已完成 → 见 `docs/phases/Phase2/Phase2_Delivery.md` |
+| 第三阶段：LL 函数深度解析（Clang AST） | 已完成 → 见 `docs/phases/Phase3/Phase3_Delivery.md` |
+| 第四阶段：寄存器定义解析 | 已完成 → 见 `docs/phases/Phase4/Phase4_Delivery.md` |
+| 第五阶段：虚拟 MCU / 寄存器模拟 | 已完成 → 见 `docs/phases/Phase5/Phase5_Delivery.md` |
+| 第六阶段：LL 自动化测试引擎 | 已完成 → 见 `docs/phases/Phase6/Phase6_Delivery.md` |
+| 第七阶段：测试管理与报告 | 已完成，等待人工确认 → 见 `docs/phases/Phase7/Phase7_Delivery.md` |
 
 ## 快速开始
 
@@ -27,9 +27,11 @@ dotnet run --project src\TAE32.LLVirtualTest.App
 ## 目录
 
 - `SDKContent/` — 原始 SDK（只读）
-- `ScanResults/` — 第一阶段扫描报告
+- `ScanResults/` — 第一阶段权威扫描报告（勿改文件名）
 - `KnowledgeBase/` — 已确认结构基线
-- `src/` — 应用源码
-- `tests/` — 测试
+- `src/` — 应用源码（按功能域：Sdk / Scan / LlParse / Register / VirtualMcu / TestEngine / TestManagement / AppShell）
+- `tests/` — 测试（与功能域对齐）
 - `data/` — SQLite 与日志（运行后生成）
-- `docs/` — 各阶段交付与验收
+- `docs/phases/` — 各阶段交付与验收
+- `tools/` — 正式工具；临时探针见 `tools/dev-scratch/`
+- `artifacts/` — 构建产物与非权威夹具（含 `ScanResultsTest`）

@@ -3,7 +3,6 @@ using System.Reflection;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using TAE32.LLVirtualTest.Core.Interfaces;
 using TAE32.LLVirtualTest.Infrastructure.Data;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestManagement;
@@ -33,6 +32,7 @@ public sealed class SystemMaintenanceService : ISystemMaintenanceService
             ? Path.Combine(Path.GetDirectoryName(_databasePath)!, "backups")
             : destinationDirectory!;
         Directory.CreateDirectory(destDir);
+        SqliteDatabaseFileHelper.CheckpointMainFile(_databasePath);
         var dest = Path.Combine(destDir, $"tae32_ll_virtual_test_{DateTime.Now:yyyyMMdd_HHmmss}.db");
         File.Copy(_databasePath, dest, overwrite: false);
         return Task.FromResult(dest);
@@ -57,19 +57,8 @@ public sealed class SystemMaintenanceService : ISystemMaintenanceService
         }
 
         File.Copy(backupFilePath, _databasePath, overwrite: true);
-        DeleteSqliteSidecarFiles(_databasePath);
-        SqliteConnection.ClearAllPools();
-    }
-
-    internal static void DeleteSqliteSidecarFiles(string databasePath)
-    {
-        foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
-        {
-            var path = databasePath + suffix;
-            if (!File.Exists(path)) continue;
-            try { File.Delete(path); }
-            catch { /* ignore locked sidecars */ }
-        }
+        SqliteDatabaseFileHelper.DeleteSidecarFiles(_databasePath);
+        SqliteDatabaseFileHelper.CheckpointMainFile(_databasePath);
     }
 
     public Task<string?> ClearAllDataAsync(CancellationToken ct = default) =>
@@ -83,6 +72,7 @@ public sealed class SystemMaintenanceService : ISystemMaintenanceService
             var dir = Path.GetDirectoryName(_databasePath)!;
             Directory.CreateDirectory(dir);
             safetyPath = Path.Combine(dir, $"pre_clear_{DateTime.Now:yyyyMMdd_HHmmss}.db");
+            SqliteDatabaseFileHelper.CheckpointMainFile(_databasePath);
             await CopyDatabaseFileAsync(_databasePath, safetyPath, ct).ConfigureAwait(false);
         }
 

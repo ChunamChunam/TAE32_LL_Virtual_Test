@@ -1,5 +1,6 @@
-using TAE32.LLVirtualTest.Core.Interfaces;
-using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals;
+using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals._Shared;
+using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals.GPIO;
+using TAE32.LLVirtualTest.Infrastructure.VirtualMcu.Peripherals.RCU;
 
 namespace TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
 
