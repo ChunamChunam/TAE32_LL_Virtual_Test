@@ -461,7 +461,11 @@ public static class LlDefMacroShapes
     }
 
     public static MacroCapture MatchModifyRegOffsetFlat(string? text)
+        => MatchesModifyRegOffsetFlat(text).FirstOrDefault() ?? MacroCapture.Fail();
+
+    public static IReadOnlyList<MacroCapture> MatchesModifyRegOffsetFlat(string? text)
     {
+        var list = new List<MacroCapture>();
         foreach (var call in LlDefMacroCallParser.EnumerateCalls(text, LlDefMacroKind.ModifyReg))
         {
             if (!call.HasArgCount(3)) continue;
@@ -469,15 +473,46 @@ public static class LlDefMacroShapes
             if (RegOffsetMember.IsMatch(a0)) continue;
             var off = RegOffsetNestedPath.Match(a0);
             if (!off.Success) continue;
-            return Capture(call,
+            list.Add(Capture(call,
                 ("inst", off.Groups["inst"].Value),
                 ("path", off.Groups["path"].Value.Trim()),
                 ("regidx", off.Groups["regidx"].Value.Trim()),
                 ("clear", call.Arg(1)),
-                ("rhs", call.Arg(2)));
+                ("rhs", call.Arg(2))));
         }
 
-        return MacroCapture.Fail();
+        return list;
+    }
+
+    /// <summary>
+    /// Nested/flat path MODIFY with literal-width shifted clear:
+    /// <c>MODIFY_REG(inst-&gt;Common.EECER, 0x3UL &lt;&lt; (Evt%10)*2, ((Src&amp;0xc)&gt;&gt;2)&lt;&lt;...)</c>.
+    /// </summary>
+    public static MacroCapture MatchModifyRegLiteralWidthShift(string? text)
+        => MatchesModifyRegLiteralWidthShift(text).FirstOrDefault() ?? MacroCapture.Fail();
+
+    public static IReadOnlyList<MacroCapture> MatchesModifyRegLiteralWidthShift(string? text)
+    {
+        var list = new List<MacroCapture>();
+        foreach (var call in LlDefMacroCallParser.EnumerateCalls(text, LlDefMacroKind.ModifyReg))
+        {
+            if (!call.HasArgCount(3)) continue;
+            var a0 = call.Arg(0);
+            // REG_OFFSET forms are handled by OffsetFlat/OffsetMember.
+            if (a0.Contains("REG_OFFSET", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!TryParseInstPath(a0, out var inst, out var path)) continue;
+            var clear = call.Arg(1);
+            if (!Regex.IsMatch(clear, @"0x[0-9A-Fa-f]+(?:UL|U)?\s*<<",
+                    RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+                continue;
+            list.Add(Capture(call,
+                ("inst", inst),
+                ("path", path),
+                ("clear", clear),
+                ("rhs", call.Arg(2))));
+        }
+
+        return list;
     }
 
     public static MacroCapture MatchModifyRegBitChannel(string? text)
@@ -939,7 +974,7 @@ public static class LlDefMacroShapes
 
     // ---------- helpers ----------
 
-    private static bool TryParseInstPath(string arg, out string inst, out string path)
+    public static bool TryParseInstPath(string arg, out string inst, out string path)
     {
         inst = "";
         path = "";

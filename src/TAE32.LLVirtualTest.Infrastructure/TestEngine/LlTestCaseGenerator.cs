@@ -556,7 +556,7 @@ public sealed class LlTestCaseGenerator
         var modifyChecks = await TryBuildModifyRegWriteCasesAsync(db, fn, inst, draftParams, cancellationToken);
         if (modifyChecks.Count > 0)
         {
-            // One representative write-check per LL function — no invented Set→Get pairs.
+            // One write-check case per LL function; sequential multi-MODIFY merges into that case.
             cases.Add(modifyChecks[0]);
             builtSpecial = true;
         }
@@ -808,6 +808,13 @@ public sealed class LlTestCaseGenerator
     private static class ModifyRegOffsetFlatPattern
     {
         public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegOffsetFlat(t);
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesModifyRegOffsetFlat(t);
+    }
+
+    private static class ModifyRegLiteralWidthShiftPattern
+    {
+        public static MacroCapture Match(string? t) => LlDefMacroShapes.MatchModifyRegLiteralWidthShift(t);
+        public static IReadOnlyList<MacroCapture> Matches(string? t) => LlDefMacroShapes.MatchesModifyRegLiteralWidthShift(t);
     }
 
     private static class ModifyRegBitChannelPattern
@@ -995,6 +1002,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, regOffMem, ct);
                 if (builtMem is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtMem, ct);
                     results.Add(builtMem);
                     return results;
                 }
@@ -1008,6 +1017,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, writeOff, ct);
                 if (builtW is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtW, ct);
                     results.Add(builtW);
                     return results;
                 }
@@ -1021,6 +1032,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, writeFlat, ct, flatNoLeaf: true);
                 if (builtFlat is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtFlat, ct);
                     results.Add(builtFlat);
                     return results;
                 }
@@ -1034,6 +1047,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, regOffRt, ct);
                 if (builtRt is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtRt, ct);
                     results.Add(builtRt);
                     return results;
                 }
@@ -1046,7 +1061,11 @@ public sealed class LlTestCaseGenerator
                 var builtOff = TryBuildChannelBitOpCases(
                     fn, instance, baseParams, regOffBit, isRegOffset: true);
                 if (builtOff.Count > 0)
+                {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtOff[0], ct);
                     return builtOff;
+                }
             }
 
             // Channel BIT(Ch%N) / BIT((Num%N)*k+Pos) / literal BIT(n).
@@ -1056,7 +1075,11 @@ public sealed class LlTestCaseGenerator
                 var built = TryBuildChannelBitOpCases(
                     fn, instance, baseParams, channelBit, isRegOffset: false);
                 if (built.Count > 0)
+                {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, built[0], ct);
                     return built;
+                }
             }
 
             // MASK_Msk & (MskBit << Pos) — Break0/1 Input / Polarity High/Low.
@@ -1067,6 +1090,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, mskAndParam, ct);
                 if (builtAnd is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtAnd, ct);
                     results.Add(builtAnd);
                     return results;
                 }
@@ -1080,6 +1105,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, oneShiftPos, ct);
                 if (builtPos is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtPos, ct);
                     results.Add(builtPos);
                     return results;
                 }
@@ -1093,6 +1120,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, rtAnd, ct);
                 if (builtRtAnd is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtRtAnd, ct);
                     results.Add(builtRtAnd);
                     return results;
                 }
@@ -1106,6 +1135,8 @@ public sealed class LlTestCaseGenerator
                     db, fn, instance, baseParams, chShift, ct);
                 if (builtShift is not null)
                 {
+                    await TryMergeSiblingLlDefWriteAssertionsAsync(
+                        db, fn, instance, baseParams, liveBody, builtShift, ct);
                     results.Add(builtShift);
                     return results;
                 }
@@ -1263,6 +1294,8 @@ public sealed class LlTestCaseGenerator
                       $"Target={targetInstance}.{member} Mask=0x{maskBits:X}。{trustNote}。"
                     : $"写校验：先读基线(0)→SET→回读对比。path={accessPath.RawPath} " +
                       $"Target={targetInstance}.{member} Mask=0x{maskBits:X}。{trustNote}。";
+                await TryMergeSiblingLlDefWriteAssertionsAsync(
+                    db, fn, instance, baseParams, liveBody, model, ct);
                 results.Add(model);
 
                 return results;
@@ -1323,6 +1356,8 @@ public sealed class LlTestCaseGenerator
                     }
                 }
 
+                await TryMergeSiblingLlDefWriteAssertionsAsync(
+                    db, fn, instance, baseParams, liveBody, builtWrite, ct);
                 results.Add(builtWrite);
                 return results;
             }
@@ -5316,6 +5351,8 @@ public sealed class LlTestCaseGenerator
         }
 
         // MODIFY_REG(REG_OFFSET(...).MEM, Msk, rhs) before flat ->path.
+        // When the body has additional sequential MODIFY_REG to other members, merge their
+        // assertions into the same case (if/else dual MODIFY to the same member stays first-only).
         var regOffMod = ModifyRegOffsetMemberPattern.Match(liveBody);
         if (regOffMod.Success)
         {
@@ -5323,6 +5360,8 @@ public sealed class LlTestCaseGenerator
                 db, fn, instance, baseParams, regOffMod, ct, flatNoLeaf: false);
             if (builtOff is not null)
             {
+                await TryMergeSiblingLlDefWriteAssertionsAsync(
+                    db, fn, instance, baseParams, liveBody, builtOff, ct);
                 results.Add(builtOff);
                 return results;
             }
@@ -5335,6 +5374,8 @@ public sealed class LlTestCaseGenerator
                 db, fn, instance, baseParams, regOffModFlat, ct, flatNoLeaf: true);
             if (builtFlat is not null)
             {
+                await TryMergeSiblingLlDefWriteAssertionsAsync(
+                    db, fn, instance, baseParams, liveBody, builtFlat, ct);
                 results.Add(builtFlat);
                 return results;
             }
@@ -5827,8 +5868,691 @@ public sealed class LlTestCaseGenerator
             $"写校验 MODIFY[{tag}/{channelTag}]：先读基线→写→回读目标位。path={accessPath.RawPath} " +
             $"Target={targetInstance}.{member} Param=0x{paramBits:X} ClearMask=0x{clearMask:X} " +
             $"SetMask=0x{setMask:X} ExpectedReg=0x{expected:X}。";
+        await TryMergeSiblingLlDefWriteAssertionsAsync(
+            db, fn, instance, baseParams, liveBody, model, ct);
         results.Add(model);
         return results;
+    }
+
+    /// <summary>
+    /// After any primary write-check is built, append RegisterValue asserts for other sequential
+    /// <c>SET_BIT</c>/<c>CLEAR_BIT</c>/<c>WRITE_REG</c>/<c>MODIFY_REG</c> targets (different members).
+    /// Same-member if/else siblings are skipped. Function-name agnostic.
+    /// </summary>
+    private static Task TryMergeSiblingLlDefWriteAssertionsAsync(
+        AppDbContext db,
+        LlFunction fn,
+        string instance,
+        List<LlTestParameterValue> baseParams,
+        string liveBody,
+        LlTestCaseEditModel primary,
+        CancellationToken ct)
+    {
+        _ = db;
+        _ = baseParams;
+        _ = ct;
+
+        var writeCalls = LlDefMacroCallParser.EnumerateCalls(
+                liveBody,
+                LlDefMacroKind.SetBit,
+                LlDefMacroKind.ClearBit,
+                LlDefMacroKind.WriteReg,
+                LlDefMacroKind.ModifyReg,
+                LlDefMacroKind.ClearReg)
+            .ToList();
+        if (writeCalls.Count < 2)
+            return Task.CompletedTask;
+
+        var covered = primary.Assertions
+            .Where(a => a.Kind == LlAssertionKind.RegisterValue)
+            .Select(a => a.MemberName ?? "")
+            .Where(m => m.Length > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var payloadParam = FindSharedWritePayloadParam(primary.Parameters, writeCalls);
+        var payload = payloadParam is null
+            ? 1UL
+            : TryReadParamULong(primary.Parameters, payloadParam) ?? 1UL;
+        if (payload == 0) payload = 1UL;
+
+        var appended = 0;
+        var payloadBumped = false;
+        var modifyCalls = writeCalls.Where(c => c.Kind == LlDefMacroKind.ModifyReg).ToList();
+
+        foreach (var call in writeCalls)
+        {
+            if (!TryDescribeLlDefWriteCall(fn.FilePath, call, out var desc) || desc.ClearOrMask == 0)
+                continue;
+            if (string.IsNullOrEmpty(desc.Member) || covered.Contains(desc.Member))
+                continue;
+
+            uint setOrExpected;
+            uint initial = 0;
+            if (desc.Kind is LlDefMacroKind.SetBit or LlDefMacroKind.ClearBit)
+            {
+                var isClear = desc.Kind == LlDefMacroKind.ClearBit;
+                initial = isClear ? desc.ClearOrMask : 0u;
+                setOrExpected = isClear ? 0u : desc.ClearOrMask;
+            }
+            else if (desc.Kind == LlDefMacroKind.WriteReg)
+            {
+                if (!TryComputeWriteRegExpected(desc.RhsOrVal, payload, desc.ClearOrMask, out setOrExpected))
+                    continue;
+                if (setOrExpected == 0
+                    && TryBumpPayloadForWriteRegHighWord(desc.RhsOrVal, ref payload, out setOrExpected)
+                    && setOrExpected != 0)
+                {
+                    payloadBumped = true;
+                    AssignPayloadParam(primary, payloadParam, payload);
+                }
+
+                if (setOrExpected == 0)
+                    continue;
+            }
+            else if (desc.Kind == LlDefMacroKind.ModifyReg)
+            {
+                var payload32 = (uint)(payload & 0xFFFFFFFFu);
+                if (!TryComputeModifyRhsSetMask(desc.RhsOrVal, desc.ClearOrMask, payload32, out setOrExpected))
+                    continue;
+                if (setOrExpected == 0
+                    && TryBumpPayloadForBitSliceRhs(desc.RhsOrVal, desc.ClearOrMask, ref payload32, out setOrExpected)
+                    && setOrExpected != 0)
+                {
+                    payload = payload32 | (payload & ~0xFFFFFFFFuL);
+                    payloadBumped = true;
+                    AssignPayloadParam(primary, payloadParam, payload);
+                }
+
+                if (setOrExpected == 0)
+                    continue;
+            }
+            else if (desc.Kind == LlDefMacroKind.ClearReg)
+            {
+                initial = 0xFFFFFFFFu;
+                setOrExpected = 0;
+                desc = desc with { ClearOrMask = 0xFFFFFFFFu };
+            }
+            else
+                continue;
+
+            _ = TryParseRegAccessPath(desc.PathText, out var accessPath);
+            var targetInstance = ResolveNestedInstance(instance, accessPath, 0, null);
+            if (string.IsNullOrWhiteSpace(targetInstance)
+                || targetInstance.StartsWith("LL_", StringComparison.OrdinalIgnoreCase))
+            {
+                targetInstance = primary.Assertions
+                    .FirstOrDefault(a => a.Kind == LlAssertionKind.RegisterValue)
+                    ?.InstanceName ?? instance;
+            }
+
+            if (!primary.InitialRegisters.Any(r =>
+                    string.Equals(r.MemberName, desc.Member, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(r.InstanceName, targetInstance, StringComparison.OrdinalIgnoreCase)))
+            {
+                primary.InitialRegisters.Add(new LlTestInitialRegister
+                {
+                    InstanceName = targetInstance,
+                    MemberName = desc.Member,
+                    ValueHex = $"0x{initial:X}"
+                });
+            }
+
+            var insertAt = primary.Assertions.FindIndex(a => a.Kind == LlAssertionKind.Timeout);
+            if (insertAt < 0) insertAt = primary.Assertions.Count;
+            primary.Assertions.Insert(insertAt, new LlTestAssertionSpec
+            {
+                Kind = LlAssertionKind.RegisterValue,
+                InstanceName = targetInstance,
+                MemberName = desc.Member,
+                ExpectedHex = $"0x{setOrExpected:X}",
+                ExpectedMask = desc.ClearOrMask,
+                RuleSource = LlAssertionRuleSource.FromParseEvidence,
+                RuleSourceDetail =
+                    $"sibling {desc.Kind} → {desc.Member} mask={desc.BodyLabel}=0x{desc.ClearOrMask:X} " +
+                    $"expect=0x{setOrExpected:X}"
+            });
+            covered.Add(desc.Member);
+            appended++;
+        }
+
+        if (payloadBumped)
+        {
+            RecomputeCoveredModifyAssertions(
+                fn.FilePath, primary, modifyCalls, (uint)(payload & 0xFFFFFFFFu));
+            RecomputeCoveredWriteRegAssertions(fn.FilePath, primary, writeCalls, payload);
+        }
+
+        if (appended > 0)
+        {
+            var members = string.Join("+", covered.OrderBy(m => m, StringComparer.OrdinalIgnoreCase));
+            foreach (var suffix in new[] { "/write-check", "/enable-check", "/disable-check", "/clear-check" })
+            {
+                if (!primary.Name.Contains(suffix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (primary.Name.Contains($"+{members}/", StringComparison.OrdinalIgnoreCase))
+                    break;
+                primary.Name = primary.Name.Replace(
+                    suffix,
+                    $"+{members}{suffix}",
+                    StringComparison.OrdinalIgnoreCase);
+                break;
+            }
+
+            primary.Notes = (primary.Notes ?? "").TrimEnd()
+                            + $" 另含 {appended} 个顺序写宏目标断言（SET/CLEAR/WRITE/MODIFY）。";
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private readonly record struct LlDefWriteDesc(
+        LlDefMacroKind Kind,
+        string Member,
+        string PathText,
+        uint ClearOrMask,
+        string RhsOrVal,
+        string BodyLabel);
+
+    /// <summary>Scalar payload param shared across write-macro value/RHS expressions.</summary>
+    private static string? FindSharedWritePayloadParam(
+        IEnumerable<LlTestParameterValue>? parameters,
+        IReadOnlyList<LlDefMacroCall> writeCalls)
+    {
+        if (parameters is null) return null;
+        var exprJoined = string.Join(" ", writeCalls.Select(c =>
+        {
+            if (c.Kind == LlDefMacroKind.ModifyReg && c.HasAtLeastArgs(3)) return c.Arg(2);
+            if (c.Kind == LlDefMacroKind.WriteReg && c.HasAtLeastArgs(2)) return c.Arg(1);
+            return "";
+        }));
+        foreach (var p in parameters)
+        {
+            if (p.Type.Contains('*', StringComparison.Ordinal)) continue;
+            if (p.Name.Equals("Evt_x", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Fltx", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Trigx", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Channel", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Ch", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Pwmx", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Idx", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Index", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Num", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("Seq", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("IsOCN", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (Regex.IsMatch(exprJoined, $@"\b{Regex.Escape(p.Name)}\b"))
+                return p.Name;
+        }
+
+        return null;
+    }
+
+    private static void AssignPayloadParam(LlTestCaseEditModel primary, string? payloadParam, ulong payload)
+    {
+        if (payloadParam is null) return;
+        foreach (var p in primary.Parameters)
+        {
+            if (!p.Name.Equals(payloadParam, StringComparison.OrdinalIgnoreCase)) continue;
+            p.ValueExpression = payload > uint.MaxValue
+                ? $"0x{payload:X}ULL"
+                : $"0x{payload:X}";
+            p.RuleSource = nameof(LlAssertionRuleSource.FromParseEvidence);
+        }
+    }
+
+    private static bool TryDescribeLlDefWriteCall(
+        string? filePath, LlDefMacroCall call, out LlDefWriteDesc desc)
+    {
+        desc = default;
+        switch (call.Kind)
+        {
+            case LlDefMacroKind.ModifyReg:
+                if (!TryDescribeModifyRegCall(
+                        filePath, call, out var m, out var p, out var c, out var r, out var l)
+                    || c == 0)
+                    return false;
+                desc = new LlDefWriteDesc(call.Kind, m, p, c, r, l);
+                return true;
+            case LlDefMacroKind.SetBit:
+            case LlDefMacroKind.ClearBit:
+                return TryDescribeSetClearCall(filePath, call, out desc);
+            case LlDefMacroKind.WriteReg:
+                return TryDescribeWriteRegCall(filePath, call, out desc);
+            case LlDefMacroKind.ClearReg:
+                return TryDescribeClearRegCall(call, out desc);
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryDescribeSetClearCall(
+        string? filePath, LlDefMacroCall call, out LlDefWriteDesc desc)
+    {
+        desc = default;
+        if (!call.HasArgCount(2)) return false;
+        if (!TryResolveWriteTargetPath(call.Arg(0), out var member, out var pathText))
+            return false;
+
+        var mskExpr = call.Arg(1).Trim();
+        uint mask = 0;
+        var label = mskExpr;
+        var named = Regex.Match(mskExpr, @"\b(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\b");
+        if (named.Success)
+        {
+            label = named.Groups["msk"].Value;
+            if (!TryParseUintDefineFromFileCandidates(filePath, label, out mask) || mask == 0)
+                return false;
+        }
+        else if (Regex.IsMatch(mskExpr, @"^BIT\s*\(", RegexOptions.IgnoreCase))
+        {
+            // BIT(Ch%N) / BIT(n) with Ch/index=0 → bit 0 unless +Pos.
+            var posTok = Regex.Match(mskExpr, @"\+\s*(?<pos>[A-Za-z0-9_]+_Pos)\b");
+            uint bit = 0;
+            if (posTok.Success)
+                _ = TryParseUintDefineFromFileCandidates(filePath, posTok.Groups["pos"].Value, out bit);
+            else
+            {
+                var lit = Regex.Match(mskExpr, @"BIT\s*\(\s*(?<n>\d+)");
+                if (lit.Success) _ = uint.TryParse(lit.Groups["n"].Value, out bit);
+            }
+
+            if (bit >= 32) return false;
+            mask = 1u << (int)bit;
+            label = $"BIT({bit})";
+        }
+        else if (!TryParseHexOrDecToken(mskExpr, out mask) || mask == 0)
+            return false;
+
+        desc = new LlDefWriteDesc(call.Kind, member, pathText, mask, mskExpr, label);
+        return true;
+    }
+
+    private static bool TryDescribeWriteRegCall(
+        string? filePath, LlDefMacroCall call, out LlDefWriteDesc desc)
+    {
+        _ = filePath;
+        desc = default;
+        if (!call.HasArgCount(2)) return false;
+        if (!TryResolveWriteTargetPath(call.Arg(0), out var member, out var pathText))
+            return false;
+        var val = call.Arg(1).Trim();
+        // Full-word writes use 0xFFFFFFFF mask; narrower clamps use the & literal / named mask.
+        uint mask = 0xFFFFFFFFu;
+        var label = "word";
+        var mskTok = Regex.Match(val, @"\b(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK|MASK))\b");
+        if (mskTok.Success
+            && TryParseUintDefineFromFileCandidates(filePath, mskTok.Groups["msk"].Value, out var named)
+            && named != 0)
+        {
+            mask = named;
+            label = mskTok.Groups["msk"].Value;
+        }
+        else
+        {
+            var lit = Regex.Match(
+                val,
+                @"&\s*(?:0x(?<hex>[0-9A-Fa-f]+)|(?<dec>\d+))(?:UL|U|ull|ULL)?\b",
+                RegexOptions.IgnoreCase);
+            if (lit.Success)
+            {
+                if (lit.Groups["hex"].Success
+                    && uint.TryParse(lit.Groups["hex"].Value,
+                        System.Globalization.NumberStyles.HexNumber, null, out var hx)
+                    && hx != 0)
+                {
+                    mask = hx;
+                    label = $"0x{hx:X}";
+                }
+                else if (lit.Groups["dec"].Success
+                         && uint.TryParse(lit.Groups["dec"].Value, out var dec)
+                         && dec != 0)
+                {
+                    mask = dec;
+                    label = dec.ToString();
+                }
+            }
+        }
+
+        desc = new LlDefWriteDesc(call.Kind, member, pathText, mask, val, label);
+        return true;
+    }
+
+    private static bool TryDescribeClearRegCall(LlDefMacroCall call, out LlDefWriteDesc desc)
+    {
+        desc = default;
+        if (!call.HasAtLeastArgs(1)) return false;
+        if (!TryResolveWriteTargetPath(call.Arg(0), out var member, out var pathText))
+            return false;
+        desc = new LlDefWriteDesc(call.Kind, member, pathText, 0xFFFFFFFFu, "0", "CLEAR_REG");
+        return true;
+    }
+
+    private static bool TryResolveWriteTargetPath(string a0, out string member, out string pathText)
+    {
+        member = "";
+        pathText = "";
+        a0 = a0.Trim();
+        var off = Regex.Match(
+            a0,
+            @"LL_[A-Za-z0-9_]*REG_OFFSET\s*\(\s*\(?\s*[A-Za-z0-9_]+\s*\)?\s*->\s*(?<path>.+)\s*,\s*(?<regidx>.+)\)\s*(?:\.\s*(?<mem>[A-Za-z0-9_]+))?\s*$",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (off.Success)
+        {
+            pathText = off.Groups["path"].Value.Trim();
+            member = off.Groups["mem"].Success && !string.IsNullOrWhiteSpace(off.Groups["mem"].Value)
+                ? off.Groups["mem"].Value.Trim()
+                : pathText.Split('.').LastOrDefault() ?? pathText;
+        }
+        else if (LlDefMacroShapes.TryParseInstPath(a0, out _, out var path))
+        {
+            pathText = path;
+            member = path.Split('.').LastOrDefault() ?? path;
+        }
+        else
+            return false;
+
+        _ = TryParseRegAccessPath(pathText, out var accessPath);
+        if (!string.IsNullOrEmpty(accessPath.LeafMember))
+            member = accessPath.LeafMember;
+        return !string.IsNullOrEmpty(member);
+    }
+
+    /// <summary>
+    /// Describe one <c>MODIFY_REG</c> call: leaf member, path, clear-mask (Evt/Ch=0 lane), RHS text.
+    /// Supports REG_OFFSET, nested path, literal-width shift, and named _Msk clears.
+    /// </summary>
+    private static bool TryDescribeModifyRegCall(
+        string? filePath,
+        LlDefMacroCall call,
+        out string member,
+        out string pathText,
+        out uint clearMask,
+        out string rhs,
+        out string bodyLabel)
+    {
+        member = "";
+        pathText = "";
+        clearMask = 0;
+        rhs = call.HasAtLeastArgs(3) ? call.Arg(2).Trim() : "";
+        bodyLabel = "";
+        if (!call.HasArgCount(3)) return false;
+        if (!TryResolveWriteTargetPath(call.Arg(0), out member, out pathText))
+            return false;
+
+        var clearExpr = call.Arg(1).Trim();
+        var namedMsk = Regex.Match(clearExpr, @"\b(?<msk>[A-Za-z0-9_]+_(?:Msk|MSK))\b");
+        if (namedMsk.Success)
+        {
+            bodyLabel = namedMsk.Groups["msk"].Value;
+            if (!TryParseUintDefineFromFileCandidates(filePath, bodyLabel, out clearMask) || clearMask == 0)
+                return false;
+            // Msk << (idx*k) with idx=0 → base field mask.
+            if (clearExpr.Contains(">>", StringComparison.Ordinal))
+            {
+                var posTok = Regex.Match(clearExpr, @">>\s*(?<pos>[A-Za-z0-9_]+_Pos)");
+                var fieldPos = posTok.Success
+                               && TryParseUintDefineFromFileCandidates(
+                                   filePath, posTok.Groups["pos"].Value, out var pp)
+                    ? (int)pp
+                    : PosFromMask(clearMask);
+                var width = clearMask >> fieldPos;
+                if (width == 0) width = clearMask;
+                clearMask = width;
+            }
+
+            return clearMask != 0;
+        }
+
+        if (Regex.IsMatch(clearExpr, @"0x[0-9A-Fa-f]+(?:UL|U)?\s*<<", RegexOptions.IgnoreCase))
+            return TryResolveLiteralWidthShiftClearMask(filePath, clearExpr, out clearMask, out bodyLabel);
+
+        if (TryParseHexOrDecToken(clearExpr, out clearMask) && clearMask != 0)
+        {
+            bodyLabel = clearExpr;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryComputeWriteRegExpected(
+        string valExpr, ulong payload, uint mask, out uint expected)
+    {
+        expected = 0;
+        // ((Evt) >> 32ULL) — high word of uint64 payload.
+        if (Regex.IsMatch(valExpr, @">>\s*(?:0x20|32)(?:ULL|UL|U)?", RegexOptions.IgnoreCase))
+        {
+            expected = (uint)(payload >> 32) & mask;
+            return true;
+        }
+
+        // ((Evt) & 0xFFFFFFFFUL) / literal clamp.
+        var and = Regex.Match(
+            valExpr,
+            @"&\s*(?:0x(?<hex>[0-9A-Fa-f]+)|(?<dec>\d+))(?:UL|U|ull|ULL)?\b",
+            RegexOptions.IgnoreCase);
+        if (and.Success)
+        {
+            ulong clamp = mask;
+            if (and.Groups["hex"].Success
+                && ulong.TryParse(and.Groups["hex"].Value,
+                    System.Globalization.NumberStyles.HexNumber, null, out var hx)
+                && hx != 0)
+                clamp = hx;
+            else if (and.Groups["dec"].Success
+                     && ulong.TryParse(and.Groups["dec"].Value, out var dec)
+                     && dec != 0)
+                clamp = dec;
+            expected = (uint)(payload & clamp) & mask;
+            return true;
+        }
+
+        // Named mask paste / sticky.
+        if (Regex.IsMatch(valExpr, @"\b[A-Za-z0-9_]+_(?:Msk|MSK|MASK)\b")
+            && !valExpr.Contains('&', StringComparison.Ordinal))
+        {
+            expected = mask;
+            return true;
+        }
+
+        if (TryParseHexOrDecToken(valExpr, out expected))
+        {
+            expected &= mask;
+            return true;
+        }
+
+        // Fallback: low bits of payload.
+        expected = (uint)(payload & mask);
+        return expected != 0 || mask == 0;
+    }
+
+    private static bool TryBumpPayloadForWriteRegHighWord(
+        string valExpr, ref ulong payload, out uint expected)
+    {
+        expected = 0;
+        if (!Regex.IsMatch(valExpr, @">>\s*(?:0x20|32)(?:ULL|UL|U)?", RegexOptions.IgnoreCase))
+            return false;
+        // Keep low word; ensure high word bit0 is set so host sync sees the second WRITE.
+        payload |= 1UL << 32;
+        expected = (uint)(payload >> 32);
+        return expected != 0;
+    }
+
+    private static void RecomputeCoveredWriteRegAssertions(
+        string? filePath,
+        LlTestCaseEditModel primary,
+        IReadOnlyList<LlDefMacroCall> writeCalls,
+        ulong payload)
+    {
+        _ = filePath;
+        foreach (var call in writeCalls.Where(c => c.Kind == LlDefMacroKind.WriteReg))
+        {
+            if (!TryDescribeWriteRegCall(filePath, call, out var desc))
+                continue;
+            var assert = primary.Assertions.FirstOrDefault(a =>
+                a.Kind == LlAssertionKind.RegisterValue
+                && string.Equals(a.MemberName, desc.Member, StringComparison.OrdinalIgnoreCase));
+            if (assert is null) continue;
+            if (!TryComputeWriteRegExpected(desc.RhsOrVal, payload, desc.ClearOrMask, out var expected))
+                continue;
+            assert.ExpectedHex = $"0x{expected:X}";
+            assert.ExpectedMask = desc.ClearOrMask;
+        }
+    }
+
+    private static ulong? TryReadParamULong(IEnumerable<LlTestParameterValue>? parameters, string name)
+    {
+        var p = parameters?.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (p is null || string.IsNullOrWhiteSpace(p.ValueExpression))
+            return null;
+        var s = p.ValueExpression.Trim();
+        if (s.EndsWith("ULL", StringComparison.OrdinalIgnoreCase)) s = s[..^3];
+        else if (s.EndsWith("UL", StringComparison.OrdinalIgnoreCase)) s = s[..^2];
+        else if (s.EndsWith("U", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            s = s[..^1];
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            if (ulong.TryParse(s.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var hx))
+                return hx;
+        }
+        else if (ulong.TryParse(s, out var dec))
+            return dec;
+        return TryParseHexOrDecToken(p.ValueExpression, out var u) ? u : null;
+    }
+
+    private static bool TryResolveLiteralWidthShiftClearMask(
+        string? filePath, string clearExpr, out uint clearMask, out string bodyLabel)
+    {
+        clearMask = 0;
+        bodyLabel = clearExpr;
+        uint width = 1;
+        var wTok = Regex.Match(clearExpr, @"0x(?<h>[0-9A-Fa-f]+)", RegexOptions.IgnoreCase);
+        if (wTok.Success
+            && uint.TryParse(wTok.Groups["h"].Value,
+                System.Globalization.NumberStyles.HexNumber, null, out var w)
+            && w != 0)
+            width = w;
+
+        uint bitPos = 0;
+        var posTok = Regex.Match(clearExpr, @"\+\s*(?<pos>[A-Za-z0-9_]+_Pos)\b");
+        if (posTok.Success)
+        {
+            _ = TryParseUintDefineFromFileCandidates(filePath, posTok.Groups["pos"].Value, out bitPos);
+            bodyLabel = posTok.Groups["pos"].Value;
+        }
+        else
+        {
+            // Evt_x=0 / Ch=0 → lane shift collapses; bare width at bit 0.
+            bitPos = 0;
+        }
+
+        if (bitPos >= 32) return false;
+        clearMask = width << (int)bitPos;
+        return clearMask != 0;
+    }
+
+    private static bool TryComputeModifyRhsSetMask(
+        string rhs, uint clearMask, uint payload, out uint setMask)
+        => TryComputeLiteralWidthShiftSetMask(rhs, clearMask, payload, out setMask);
+
+    private static bool TryComputeLiteralWidthShiftSetMask(
+        string rhs, uint clearMask, uint payload, out uint setMask)
+    {
+        setMask = 0;
+        // ((Param) & 0xcUL) >> 2UL  — high slice into clear lane (index=0).
+        var slice = Regex.Match(
+            rhs,
+            @"&\s*(?<and>0x[0-9A-Fa-f]+(?:UL|U)?|\d+)\s*\)*\s*>>\s*(?<shr>0x[0-9A-Fa-f]+(?:UL|U)?|\d+)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        if (slice.Success
+            && TryParseHexOrDecToken(slice.Groups["and"].Value, out var andMask)
+            && TryParseHexOrDecToken(slice.Groups["shr"].Value, out var shr)
+            && shr < 32)
+        {
+            var field = (payload & andMask) >> (int)shr;
+            setMask = (field << PosFromMask(clearMask)) & clearMask;
+            return true;
+        }
+
+        // ((Param) & 0x3UL) << ... — low bits into clear lane.
+        var low = Regex.Match(
+            rhs,
+            @"&\s*(?<and>0x[0-9A-Fa-f]+(?:UL|U)?|\d+)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        if (low.Success && TryParseHexOrDecToken(low.Groups["and"].Value, out var lowAnd))
+        {
+            var field = payload & lowAnd;
+            setMask = (field << PosFromMask(clearMask)) & clearMask;
+            return true;
+        }
+
+        // Named Val / plain mask paste.
+        if (Regex.IsMatch(rhs, @"\b[A-Za-z0-9_]+_(?:Msk|MSK|Val)\b")
+            && !rhs.Contains('&', StringComparison.Ordinal)
+            && !Regex.IsMatch(rhs, @"0x0(?:UL)?\b"))
+        {
+            setMask = clearMask;
+            return true;
+        }
+
+        setMask = LowestSetBit(clearMask) & clearMask;
+        return setMask != 0 || clearMask == 0;
+    }
+
+    private static bool TryBumpPayloadForBitSliceRhs(
+        string rhs, uint clearMask, ref uint payload, out uint setMask)
+    {
+        setMask = 0;
+        var slice = Regex.Match(
+            rhs,
+            @"&\s*(?<and>0x[0-9A-Fa-f]+(?:UL|U)?|\d+)\s*\)*\s*>>\s*(?<shr>0x[0-9A-Fa-f]+(?:UL|U)?|\d+)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        if (!slice.Success
+            || !TryParseHexOrDecToken(slice.Groups["and"].Value, out var andMask)
+            || !TryParseHexOrDecToken(slice.Groups["shr"].Value, out var shr)
+            || shr >= 32)
+            return false;
+
+        // Keep existing low bits; OR in sliced high bits so the sibling lane is non-zero.
+        var high = LowestSetBit(andMask);
+        if (high == 0) high = andMask;
+        payload |= high;
+        var field = (payload & andMask) >> (int)shr;
+        setMask = (field << PosFromMask(clearMask)) & clearMask;
+        return setMask != 0;
+    }
+
+    /// <summary>After shared payload bump, refresh ExpectedHex for already-covered MODIFY members.</summary>
+    private static void RecomputeCoveredModifyAssertions(
+        string? filePath,
+        LlTestCaseEditModel primary,
+        IReadOnlyList<LlDefMacroCall> modifyCalls,
+        uint payload)
+    {
+        foreach (var call in modifyCalls)
+        {
+            if (!TryDescribeModifyRegCall(filePath, call, out var member, out _, out var clearMask,
+                    out var rhs, out _)
+                || clearMask == 0)
+                continue;
+
+            var assert = primary.Assertions.FirstOrDefault(a =>
+                a.Kind == LlAssertionKind.RegisterValue
+                && string.Equals(a.MemberName, member, StringComparison.OrdinalIgnoreCase));
+            if (assert is null) continue;
+            if (!TryComputeModifyRhsSetMask(rhs, clearMask, payload, out var setMask))
+                continue;
+            assert.ExpectedHex = $"0x{setMask:X}";
+            assert.ExpectedMask = clearMask;
+        }
+    }
+
+    private static uint? TryReadParamHex(IEnumerable<LlTestParameterValue>? parameters, string name)
+    {
+        var p = parameters?.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (p is null || string.IsNullOrWhiteSpace(p.ValueExpression))
+            return null;
+        return TryParseHexOrDecToken(p.ValueExpression, out var v) ? v : null;
     }
 
     /// <summary>CMSIS MODIFY_REG: (REG &amp; ~CLEARMASK) | SETMASK</summary>

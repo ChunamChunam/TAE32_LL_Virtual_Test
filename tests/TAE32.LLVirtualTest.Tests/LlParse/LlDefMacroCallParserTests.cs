@@ -88,6 +88,31 @@ public sealed class LlDefMacroCallParserTests
     }
 
     [Fact]
+    public void Enumerate_DualModifyReg_EeSetSrc_FindsBothCalls()
+    {
+        const string body = """
+            MODIFY_REG(LL_HRPWM_REG_OFFSET(HRPWMx->Common.EECR0, (Evt_x) / 5 % ((LL_HRPWM_EXT_EVT_NUMS + 4) / 5)),
+                0x3UL << (((Evt_x) % 5) * 6 + HRPWM_COM_EECR0_EE0SRC_Pos),
+                (((Src) & 0x3UL) << (((Evt_x) % 5) * 6 + HRPWM_COM_EECR0_EE0SRC_Pos)));
+            MODIFY_REG(HRPWMx->Common.EECER, 0x3UL << (((Evt_x) % 10) * 2), ((((Src) & 0xcUL) >> 0x2UL) << (((Evt_x) % 10) * 2)));
+            """;
+
+        var calls = LlDefMacroCallParser.EnumerateCalls(body, LlDefMacroKind.ModifyReg).ToList();
+        calls.Should().HaveCount(2);
+        calls[0].Arg(0).Should().Contain("REG_OFFSET");
+        calls[0].Arg(0).Should().Contain("EECR0");
+        calls[1].Arg(0).Should().Contain("EECER");
+
+        var offset = LlDefMacroShapes.MatchesModifyRegOffsetFlat(body);
+        offset.Should().ContainSingle();
+        offset[0].Groups["path"].Value.Should().Contain("EECR0");
+
+        var widthShift = LlDefMacroShapes.MatchesModifyRegLiteralWidthShift(body);
+        widthShift.Should().ContainSingle();
+        widthShift[0].Groups["path"].Value.Should().Contain("EECER");
+    }
+
+    [Fact]
     public void SplitCommaSeparatedArgs_RespectsNesting()
     {
         var args = LlDefMacroCallParser.SplitCommaSeparatedArgs(
