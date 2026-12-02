@@ -38,14 +38,16 @@ Desktop.ini
 /tools/_tmp_*
 *.csx
 
-# Local probe scratch outputs (keep sources; ignore build/artifacts)
-tools/dev-scratch/**/bin/
-tools/dev-scratch/**/obj/
-tools/dev-scratch/**/load/
-tools/dev-scratch/**/*.dll
-tools/dev-scratch/**/*.pdb
-tools/dev-scratch/**/*.exe
-tools/dev-scratch/**/*.txt
-tools/dev-scratch/**/*.csv
-tools/dev-scratch/**/*.out
-tools/dev-scratch/**/*.log
+# Keep only the scratch README; ignore all probes/scripts/outputs
+tools/dev-scratch/**
+!tools/dev-scratch/README.md
+
+## Keil / MDK build & local IDE junk under SDK templates
+**/FLASH/Objects/
+**/FLASH/Listings/
+**/SRAM/Objects/
+**/SRAM/Listings/
+*.uvguix.*
+*.scvd
+**/RTE/_*/RTE_Components.h
+**/Project/MDK/.vscode/
