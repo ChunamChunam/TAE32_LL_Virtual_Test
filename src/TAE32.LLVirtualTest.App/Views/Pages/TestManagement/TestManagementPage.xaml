@@ -644,7 +644,7 @@
               <DataGrid ItemsSource="{Binding FailureRows}" SelectedItem="{Binding SelectedFailureRow}"
                         AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column">
                 <DataGrid.Columns>
-                  <DataGridTemplateColumn Header="选" Width="36">
+                  <DataGridTemplateColumn Header="选择" Width="44">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate>
                         <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" HorizontalAlignment="Center"/>
@@ -759,12 +759,12 @@
                       <DataGridTextColumn Header="类型" Binding="{Binding ScopeKind}" Width="68"/>
                       <DataGridTextColumn Header="范围值" Binding="{Binding ScopeValue}" Width="*"
                                           MinWidth="72" ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
-                      <DataGridTextColumn Header="开始" Width="150"
+                      <DataGridTextColumn Header="开始时间" Width="150"
                                           Binding="{Binding StartedAtUtc, Converter={StaticResource BeijingTime}}"/>
                       <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="76"/>
-                      <DataGridTextColumn Header="总数" Binding="{Binding TotalCount}" Width="44"/>
-                      <DataGridTextColumn Header="过" Binding="{Binding PassedCount}" Width="36"/>
-                      <DataGridTextColumn Header="败" Binding="{Binding FailedCount}" Width="36"/>
+                      <DataGridTextColumn Header="总数" Binding="{Binding TotalCount}" Width="48"/>
+                      <DataGridTextColumn Header="通过" Binding="{Binding PassedCount}" Width="48"/>
+                      <DataGridTextColumn Header="失败" Binding="{Binding FailedCount}" Width="48"/>
                     </DataGrid.Columns>
                   </DataGrid>
                 </DockPanel>

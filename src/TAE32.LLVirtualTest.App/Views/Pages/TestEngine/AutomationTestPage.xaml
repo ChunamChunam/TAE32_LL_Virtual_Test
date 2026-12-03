@@ -242,7 +242,7 @@
               <DataGrid ItemsSource="{Binding Cases}" SelectedItem="{Binding SelectedCaseItem}"
                         AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column">
                 <DataGrid.Columns>
-                  <DataGridTemplateColumn Header="选" Width="36">
+                  <DataGridTemplateColumn Header="选择" Width="44">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate>
                         <!-- PropertyChanged + Focusable=False: DataGrid 默认不提交勾选，会导致「已勾选 0」却仍显示打勾 -->
@@ -364,7 +364,7 @@
                   <DataGrid ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRunItem}"
                             AutoGenerateColumns="False" IsReadOnly="True">
                     <DataGrid.Columns>
-                      <DataGridTemplateColumn Header="选" Width="36">
+                      <DataGridTemplateColumn Header="选择" Width="44">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate>
                             <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -375,7 +375,7 @@
                       <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="56"/>
                       <DataGridTextColumn Header="用例" Binding="{Binding CaseName}" Width="*"
                                           ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
-                      <DataGridTextColumn Header="ms" Binding="{Binding DurationMs}" Width="44"/>
+                      <DataGridTextColumn Header="耗时(ms)" Binding="{Binding DurationMs}" Width="72"/>
                     </DataGrid.Columns>
                   </DataGrid>
                 </DockPanel>

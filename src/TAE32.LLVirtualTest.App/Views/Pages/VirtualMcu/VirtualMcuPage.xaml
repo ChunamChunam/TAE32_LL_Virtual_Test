@@ -108,10 +108,10 @@
                     <DataGridTextColumn Header="地址" Binding="{Binding AddressText}" Width="96"/>
                     <DataGridTextColumn Header="当前" Binding="{Binding CurrentValueText}" Width="96"/>
                     <DataGridTextColumn Header="复位" Binding="{Binding ResetValueText}" Width="96"/>
-                    <DataGridTextColumn Header="宽" Binding="{Binding WidthBits}" Width="40"/>
+                    <DataGridTextColumn Header="位宽" Binding="{Binding WidthBits}" Width="48"/>
                     <DataGridTextColumn Header="访问" Binding="{Binding AccessAttribute}" Width="56"/>
                     <DataGridTextColumn Header="行为" Binding="{Binding Behavior}" Width="80"/>
-                    <DataGridTextColumn Header="掩码" Binding="{Binding WritableMaskText}" Width="88"/>
+                    <DataGridTextColumn Header="写掩码" Binding="{Binding WritableMaskText}" Width="88"/>
                     <DataGridTextColumn Header="限制" Binding="{Binding Limitation}" Width="*"
                                         ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
                   </DataGrid.Columns>
@@ -161,8 +161,8 @@
                 <DataGrid ItemsSource="{Binding BitFields}" AutoGenerateColumns="False" IsReadOnly="True">
                   <DataGrid.Columns>
                     <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/>
-                    <DataGridTextColumn Header="Pos" Binding="{Binding BitPosition}" Width="44"/>
-                    <DataGridTextColumn Header="宽" Binding="{Binding BitWidth}" Width="44"/>
+                    <DataGridTextColumn Header="起始位" Binding="{Binding BitPosition}" Width="56"/>
+                    <DataGridTextColumn Header="位宽" Binding="{Binding BitWidth}" Width="48"/>
                     <DataGridTextColumn Header="值" Binding="{Binding Value}" Width="64"/>
                   </DataGrid.Columns>
                 </DataGrid>
@@ -210,12 +210,12 @@
               </DockPanel>
               <DataGrid ItemsSource="{Binding TraceItems}" AutoGenerateColumns="False" IsReadOnly="True">
                 <DataGrid.Columns>
-                  <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="40"/>
+                  <DataGridTextColumn Header="序号" Binding="{Binding Sequence}" Width="48"/>
                   <DataGridTextColumn Header="类型" Binding="{Binding AccessKind}" Width="64"/>
                   <DataGridTextColumn Header="寄存器" Binding="{Binding RegisterName}" Width="120"/>
                   <DataGridTextColumn Header="地址" Binding="{Binding Address}" Width="80"/>
-                  <DataGridTextColumn Header="前" Binding="{Binding ValueBefore}" Width="80"/>
-                  <DataGridTextColumn Header="后" Binding="{Binding ValueAfter}" Width="80"/>
+                  <DataGridTextColumn Header="写前" Binding="{Binding ValueBefore}" Width="80"/>
+                  <DataGridTextColumn Header="写后" Binding="{Binding ValueAfter}" Width="80"/>
                   <DataGridTextColumn Header="函数" Binding="{Binding LlFunctionName}" Width="88"/>
                   <DataGridTextColumn Header="结果" Binding="{Binding Result}" Width="72"/>
                   <DataGridTextColumn Header="说明" Binding="{Binding Message}" Width="*"

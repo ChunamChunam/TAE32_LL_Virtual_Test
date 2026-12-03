@@ -50,11 +50,12 @@ public partial class DashboardViewModel : ObservableObject
 
         var maxInline = Math.Max(1, list.Max(x => x.InlineFunctionCount));
         const double maxBar = 160;
+        var index = 1;
         foreach (var p in list.OrderByDescending(x => x.InlineFunctionCount).ThenBy(x => x.Name))
         {
             PeripheralOverview.Add(new DashboardPeripheralRow
             {
-                SerialNumber = p.SerialNumber,
+                Index = index++,
                 Name = p.Name,
                 ChipName = p.Chip?.ModelName ?? "—",
                 InlineFunctionCount = p.InlineFunctionCount,
@@ -68,7 +69,7 @@ public partial class DashboardViewModel : ObservableObject
 
     public sealed class DashboardPeripheralRow
     {
-        public int? SerialNumber { get; set; }
+        public int Index { get; set; }
         public string Name { get; set; } = "";
         public string ChipName { get; set; } = "";
         public int InlineFunctionCount { get; set; }

@@ -26,7 +26,7 @@ public partial class PeripheralManagementViewModel : ObservableObject
         {
             _all.Add(new PeripheralRow
             {
-                SerialNumber = p.SerialNumber,
+                DiscoverySerial = p.SerialNumber,
                 Name = p.Name,
                 ChipName = p.Chip?.ModelName ?? "—",
                 InlineFunctionCount = p.InlineFunctionCount,
@@ -73,17 +73,26 @@ public partial class PeripheralManagementViewModel : ObservableObject
                 || row.RelatedFiles.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
-        // Numeric serial order (string "10" before "2" was the previous bug).
+        // List 序号 = current filtered row index (1..N). Discovery serial is per-chip and can repeat.
+        var index = 1;
         foreach (var row in q
-                     .OrderBy(r => r.SerialNumber ?? int.MaxValue)
-                     .ThenBy(r => r.ChipName, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(r => r.ChipName, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(r => r.DiscoverySerial ?? int.MaxValue)
                      .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            row.Index = index++;
             Items.Add(row);
+        }
     }
 
     public sealed class PeripheralRow
     {
-        public int? SerialNumber { get; set; }
+        /// <summary>Display 序号 in the current filtered list (unique, contiguous).</summary>
+        public int Index { get; set; }
+
+        /// <summary>Per-chip discovery serial from scan JSON (may repeat across chips).</summary>
+        public int? DiscoverySerial { get; set; }
+
         public string Name { get; set; } = "";
         public string ChipName { get; set; } = "";
         public int InlineFunctionCount { get; set; }

@@ -159,8 +159,8 @@
                   RowHeaderWidth="0"
                   GridLinesVisibility="Horizontal">
           <DataGrid.Columns>
-            <DataGridTextColumn Header="序号" Binding="{Binding SerialNumber, TargetNullValue='—'}" Width="56"
-                                SortMemberPath="SerialNumber"/>
+            <DataGridTextColumn Header="序号" Binding="{Binding Index}" Width="56"
+                                SortMemberPath="Index"/>
             <DataGridTextColumn Header="外设" Binding="{Binding Name}" Width="120"
                                 ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
             <DataGridTextColumn Header="芯片" Binding="{Binding ChipName}" Width="140"
