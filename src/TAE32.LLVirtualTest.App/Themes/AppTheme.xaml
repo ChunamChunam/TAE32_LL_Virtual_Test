@@ -260,7 +260,8 @@
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
-            <ContentPresenter Margin="8,0,26,0"
+            <ContentPresenter x:Name="ContentSite"
+                              Margin="8,0,26,0"
                               VerticalAlignment="Center"
                               HorizontalAlignment="Left"
                               IsHitTestVisible="False"
@@ -268,6 +269,14 @@
                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                               ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                               TextElement.Foreground="{StaticResource BrushTextPrimary}"/>
+            <TextBlock x:Name="PlaceholderText"
+                       Margin="8,0,26,0"
+                       VerticalAlignment="Center"
+                       HorizontalAlignment="Left"
+                       IsHitTestVisible="False"
+                       Visibility="Collapsed"
+                       Foreground="{StaticResource BrushTextMuted}"
+                       Text="{Binding Path=(helpers:ComboBoxAssist.Placeholder), RelativeSource={RelativeSource TemplatedParent}}"/>
             <Popup Placement="Bottom"
                    IsOpen="{TemplateBinding IsDropDownOpen}"
                    AllowsTransparency="True"
@@ -285,6 +294,14 @@
               </Border>
             </Popup>
           </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="SelectedItem" Value="{x:Null}">
+              <Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="HasItems" Value="False">
+              <Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

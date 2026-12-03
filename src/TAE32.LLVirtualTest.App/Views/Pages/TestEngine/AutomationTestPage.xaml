@@ -59,9 +59,11 @@
             <TextBlock Text="LL 函数" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
             <TextBlock Margin="0,8,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="芯片型号"/>
             <ComboBox Margin="0,4,0,0" ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"
+                      helpers:ComboBoxAssist.Placeholder="请选择芯片型号"
                       ToolTip="切换芯片将同步切换工作 SDK，并加载该芯片对应的 LL 函数与外设列表"/>
             <TextBlock Margin="0,8,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="外设"/>
-            <ComboBox Margin="0,4,0,0" ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"/>
+            <ComboBox Margin="0,4,0,0" ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"
+                      helpers:ComboBoxAssist.Placeholder="请选择外设，或选「(全部)」"/>
             <DockPanel Margin="0,6,0,0" LastChildFill="True">
               <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Content="查询"
                       Command="{Binding SearchFunctionsCommand}" Margin="6,0,0,0"

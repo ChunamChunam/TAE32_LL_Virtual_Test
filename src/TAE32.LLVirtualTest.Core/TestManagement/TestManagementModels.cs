@@ -58,6 +58,10 @@ public sealed class TestBatchProgress
     public int Completed { get; set; }
     public string CurrentCaseName { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
+    /// <summary>流程阶段：Prepare / LoadMcu / WarmupMacros / RunCase / CaseDone / Finish。</summary>
+    public string Stage { get; set; } = string.Empty;
+    /// <summary>当前用例结果（CaseDone 时）：Passed / Failed / Error / …</summary>
+    public string? CaseStatus { get; set; }
     public double Percent => Total <= 0 ? 0 : Completed * 100.0 / Total;
 }
 

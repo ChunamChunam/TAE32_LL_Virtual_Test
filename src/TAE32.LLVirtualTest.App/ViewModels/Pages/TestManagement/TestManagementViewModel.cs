@@ -128,7 +128,16 @@ public partial class TestManagementViewModel : ObservableObject
     [ObservableProperty] private double _progressPercent;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _busyOverlayText = string.Empty;
+    [ObservableProperty] private string _busyStageText = "准备";
+    [ObservableProperty] private string _busyPipelineHint =
+        "流程：保存计划 → 生成用例 → 装载虚拟 MCU → 预热宏 → 逐条执行 → 汇总";
+    [ObservableProperty] private bool _busyProgressIndeterminate = true;
+    /// <summary>可复制的流程日志全文（只读 TextBox 绑定）。</summary>
+    [ObservableProperty] private string _busyProcessText = string.Empty;
     [ObservableProperty] private string _selectedReportFormat = "Html";
+
+    /// <summary>忙碌遮罩上的实时测试流程日志（白盒可见）。</summary>
+    public ObservableCollection<BusyProcessStep> BusyProcessLog { get; } = new();
 
     /// <summary>「生成并按计划执行」前置检查项（缺什么在这里列清）。</summary>
     public ObservableCollection<PlanReadinessItem> PlanReadinessItems { get; } = new();
@@ -774,15 +783,21 @@ public partial class TestManagementViewModel : ObservableObject
         EnsurePlanNameForRun();
 
         IsBusy = true;
+        BeginBusyProcess("生成并按计划执行");
+        AppendBusyStep("Prepare", "保存测试计划…");
         BusyOverlayText = "正在保存测试计划…";
+        BusyStageText = "① 保存计划";
         try
         {
             var plan = await SavePlanInnerAsync();
             if (plan is null)
             {
                 StatusText = "保存测试计划失败";
+                AppendBusyStep("Prepare", "保存测试计划失败", failed: true);
                 return;
             }
+
+            AppendBusyStep("Prepare", $"计划已保存：{plan.Name}");
 
             var periFilter = NormalizePeripheralFilter(plan.PeripheralFilter ?? PlanPeripheral);
             var targets = IsAllPeripherals(periFilter)
@@ -791,6 +806,7 @@ public partial class TestManagementViewModel : ObservableObject
 
             var generatedCount = 0;
             var i = 0;
+            BusyStageText = "② 生成用例";
             foreach (var peri in targets)
             {
                 i++;
@@ -798,6 +814,7 @@ public partial class TestManagementViewModel : ObservableObject
                     ? $"正在生成用例：{peri}（{i}/{targets.Count}）…"
                     : $"正在生成用例：{peri}…";
                 StatusText = BusyOverlayText;
+                AppendBusyStep("Generate", BusyOverlayText);
                 await Task.Yield();
 
                 // Generation parses LL bodies — keep off UI thread so Cancel/overlay stay responsive.
@@ -806,10 +823,12 @@ public partial class TestManagementViewModel : ObservableObject
                         () => _engine.GenerateAndSaveForPeripheralAsync(pid, periLocal))
                     .ConfigureAwait(true);
                 generatedCount += saved;
+                AppendBusyStep("Generate", $"外设 {periLocal} 生成 {saved} 条用例");
             }
 
             BusyOverlayText = $"已生成 {generatedCount} 条用例，正在批量执行（不限制条数）…";
             StatusText = BusyOverlayText;
+            AppendBusyStep("Generate", $"生成合计 {generatedCount} 条，进入批量执行");
             await ReloadCasesAsync();
 
             await RunBatchInternalAsync(new TestBatchRunRequest
@@ -844,6 +863,7 @@ public partial class TestManagementViewModel : ObservableObject
         {
             IsBusy = false;
             BusyOverlayText = string.Empty;
+            BusyProgressIndeterminate = true;
         }
     }
 
@@ -1092,6 +1112,34 @@ public partial class TestManagementViewModel : ObservableObject
         try { _batchCts?.Cancel(); } catch { /* ignore */ }
         StatusText = "正在取消批量执行（将中止当前编译/原生进程）…";
         BusyOverlayText = "正在取消…请稍候";
+        BusyStageText = "取消中";
+        AppendBusyStep("Finish", "用户请求取消，正在中止当前用例/编译…", failed: true);
+    }
+
+    [RelayCommand]
+    private void OpenBatchLogFolder()
+    {
+        var dir = SelectedBatch?.LogDirectory;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            StatusText = "当前批次没有可用的日志目录（请重新跑一批以生成完整记录）";
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{dir}\"",
+                UseShellExecute = true
+            });
+            StatusText = $"已打开批次日志：{dir}";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "打开日志目录失败：" + ex.Message;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanExportReport))]
@@ -1116,6 +1164,10 @@ public partial class TestManagementViewModel : ObservableObject
             return;
         }
         IsBusy = true;
+        BeginBusyProcess("导出测试报告");
+        BusyStageText = "导出报告";
+        BusyOverlayText = "正在生成报告…";
+        BusyPipelineHint = "流程：汇总批次结果 → 渲染报告 → 写出文件";
         try
         {
             var scope = forceScope ?? MapExportRunScope(SelectedExportRunScope);
@@ -1132,6 +1184,7 @@ public partial class TestManagementViewModel : ObservableObject
                 ? $"批次报告 {Converters.BeijingTime.Format(SelectedBatch.StartedAtUtc)} · {SelectedBatch.TotalCount} 条 · {SelectedBatch.ScopeKind}"
                 : $"TAE32 LL Virtual Test — {SelectedPlan?.Name ?? "项目汇总"}";
             var batchId = SelectedBatch?.Id;
+            AppendBusyStep("Export", $"格式={SelectedReportFormat}，范围={effectiveScope}");
             var result = await Task.Run(() => _reports.GenerateAsync(new TestReportRequest
             {
                 SdkProjectId = pid,
@@ -1141,6 +1194,7 @@ public partial class TestManagementViewModel : ObservableObject
                 Title = title
             })).ConfigureAwait(true);
             StatusText = result.Message;
+            AppendBusyStep("Finish", result.Message, passed: true);
             await ReloadArtifactsAsync();
             if (File.Exists(result.FilePath))
                 Process.Start(new ProcessStartInfo { FileName = result.FilePath, UseShellExecute = true });
@@ -1148,8 +1202,14 @@ public partial class TestManagementViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusText = "导出失败：" + ex.Message;
+            AppendBusyStep("Finish", StatusText, failed: true);
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            IsBusy = false;
+            BusyOverlayText = string.Empty;
+            BusyProgressIndeterminate = true;
+        }
     }
 
     [RelayCommand]
@@ -1529,17 +1589,29 @@ public partial class TestManagementViewModel : ObservableObject
         if (manageBusyFlag)
         {
             IsBusy = true;
+            BeginBusyProcess("批量执行（虚拟 MCU）");
             BusyOverlayText = "正在批量执行（虚拟 MCU）…";
         }
 
+        BusyStageText = "③ 批量执行";
+        BusyProgressIndeterminate = false;
+        ProgressPercent = 0;
         _batchCts = new CancellationTokenSource();
         TestBatchProgress? latest = null;
         var flushScheduled = false;
-        void FlushProgress()
+        void ApplyProgressChrome(TestBatchProgress p)
         {
-            var p = latest;
-            if (p is null) return;
-            ProgressPercent = p.Percent;
+            // 装载/预热阶段 Completed=0，用不确定进度条；逐条执行用确定进度。
+            BusyProgressIndeterminate = p.Stage is "LoadMcu" or "WarmupMacros";
+            ProgressPercent = p.Total <= 0
+                ? 0
+                : p.Stage switch
+                {
+                    // 正在跑第 N 条时用 N/Total，避免长时间卡在上一档 Completed。
+                    "RunCase" => Math.Min(100, (p.Completed + 1) * 100.0 / p.Total),
+                    _ => p.Percent
+                };
+
             // Prefer Message (includes "正在执行 k/N") — Completed stays 0 until first case finishes.
             ProgressText = string.IsNullOrWhiteSpace(p.Message)
                 ? $"{p.Completed}/{p.Total} {p.CurrentCaseName}"
@@ -1548,17 +1620,46 @@ public partial class TestManagementViewModel : ObservableObject
             BusyOverlayText = string.IsNullOrWhiteSpace(p.Message)
                 ? $"执行中 {p.Completed}/{p.Total}：{p.CurrentCaseName}"
                 : p.Message;
+            BusyStageText = p.Stage switch
+            {
+                "LoadMcu" => "③-1 装载虚拟 MCU",
+                "WarmupMacros" => "③-2 预热宏目录",
+                "RunCase" => "③-3 逐条执行用例",
+                "CaseDone" => "③-3 逐条执行用例",
+                "Finish" => "④ 汇总结果",
+                _ => BusyStageText
+            };
         }
 
         var progress = new Progress<TestBatchProgress>(p =>
         {
+            // Every step must hit the process log (do not coalesce away intermediate CaseDone lines).
+            var isDetail = string.Equals(p.Stage, "CaseDetail", StringComparison.Ordinal);
+            Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                AppendBusyStep(
+                    string.IsNullOrWhiteSpace(p.Stage) ? "Run" : p.Stage,
+                    string.IsNullOrWhiteSpace(p.Message)
+                        ? $"{p.Completed}/{p.Total} {p.CurrentCaseName}"
+                        : p.Message,
+                    failed: IsFailedCaseStatus(p.CaseStatus)
+                            || (isDetail && p.Message.Contains("失败", StringComparison.Ordinal)),
+                    passed: string.Equals(p.CaseStatus, "Passed", StringComparison.OrdinalIgnoreCase)
+                            || (isDetail && (p.Message.Contains("通过", StringComparison.Ordinal)
+                                             || p.Message.Contains("编译通过", StringComparison.Ordinal))));
+            }, DispatcherPriority.Background);
+
+            // CaseDetail 绝不能覆盖 latest，否则合并刷新时会吃掉 RunCase/CaseDone，进度条永远停在 0。
+            if (isDetail) return;
+
             latest = p;
             if (flushScheduled) return;
             flushScheduled = true;
             Application.Current.Dispatcher.BeginInvoke(() =>
             {
                 flushScheduled = false;
-                FlushProgress();
+                if (latest is not null)
+                    ApplyProgressChrome(latest);
             }, DispatcherPriority.Background);
         });
         try
@@ -1571,6 +1672,14 @@ public partial class TestManagementViewModel : ObservableObject
             StatusText = batch.TotalCount == 0 && request.SourceBatchRunId is not null
                 ? $"重跑未选中任何用例（模式={request.RetryMode ?? "NonPassed"}）。请确认已选中含非通过结果的源批次。"
                 : $"批次完成：{batch.Status} Passed={batch.PassedCount} Failed={batch.FailedCount} Error={batch.ErrorCount}（虚拟环境）";
+            if (!string.IsNullOrWhiteSpace(batch.LogDirectory))
+            {
+                StatusText += $"；完整日志目录：{batch.LogDirectory}";
+                AppendBusyStep("Finish", $"完整测试记录已写入：{batch.LogDirectory}");
+            }
+            AppendBusyStep("Finish", StatusText,
+                failed: batch.Status is "Error" or "Cancelled",
+                passed: batch.Status == "Completed" && batch.FailedCount == 0 && batch.ErrorCount == 0);
             SelectedBatch = batch;
             await ReloadHistoryAsync();
             if (SelectedSection is "统计覆盖率")
@@ -1583,10 +1692,12 @@ public partial class TestManagementViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             StatusText = "批量执行已取消";
+            AppendBusyStep("Finish", StatusText, failed: true);
         }
         catch (Exception ex)
         {
             StatusText = "批量执行失败：" + ex.Message;
+            AppendBusyStep("Finish", StatusText, failed: true);
         }
         finally
         {
@@ -1594,10 +1705,82 @@ public partial class TestManagementViewModel : ObservableObject
             {
                 IsBusy = false;
                 BusyOverlayText = string.Empty;
+                BusyProgressIndeterminate = true;
             }
             _batchCts = null;
         }
     }
+
+    private void BeginBusyProcess(string title)
+    {
+        BusyProcessLog.Clear();
+        BusyProcessText = string.Empty;
+        BusyProgressIndeterminate = true;
+        ProgressPercent = 0;
+        BusyPipelineHint = "流程：保存计划 → 生成用例 → 装载虚拟 MCU → 预热宏 → 逐条执行 → 汇总";
+        AppendBusyStep("Prepare", title);
+    }
+
+    private void AppendBusyStep(string stage, string detail, bool failed = false, bool passed = false)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return;
+        // Avoid flooding identical consecutive lines (e.g. rapid CaseDone+RunCase pairs with same text).
+        if (BusyProcessLog.Count > 0
+            && string.Equals(BusyProcessLog[^1].Detail, detail, StringComparison.Ordinal))
+            return;
+
+        // Trim one-at-a-time before Add so ItemsControl never sees a Remove+Add burst
+        // that desyncs the container generator (can crash the dispatcher).
+        var trimmed = false;
+        if (BusyProcessLog.Count >= 200)
+        {
+            BusyProcessLog.RemoveAt(0);
+            trimmed = true;
+        }
+
+        var step = new BusyProcessStep(
+            DateTime.Now.ToString("HH:mm:ss"),
+            stage,
+            detail.Trim(),
+            failed ? "✕" : (passed ? "✓" : "●"));
+        BusyProcessLog.Add(step);
+
+        // 仅供「复制日志」；界面 TextBox 由 Page 对集合做 AppendText，不走 Text Binding。
+        var line = $"{step.Time} {step.Marker} {step.Detail}";
+        if (trimmed || string.IsNullOrEmpty(BusyProcessText))
+        {
+            BusyProcessText = string.Join(
+                Environment.NewLine,
+                BusyProcessLog.Select(s => $"{s.Time} {s.Marker} {s.Detail}"));
+        }
+        else
+        {
+            BusyProcessText += Environment.NewLine + line;
+        }
+    }
+
+    [RelayCommand]
+    private void CopyBusyLog()
+    {
+        var text = string.IsNullOrWhiteSpace(BusyProcessText)
+            ? string.Join(Environment.NewLine, BusyProcessLog.Select(s => $"{s.Time} {s.Marker} {s.Detail}"))
+            : BusyProcessText;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        try
+        {
+            Clipboard.SetText(text);
+            StatusText = "已复制流程日志";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "复制失败：" + ex.Message;
+        }
+    }
+
+    private static bool IsFailedCaseStatus(string? status) =>
+        status is not null
+        && status is not "Passed" and not "Skipped"
+        && !string.IsNullOrWhiteSpace(status);
 
     private async Task ReloadPlansAsync()
     {
@@ -2090,3 +2273,6 @@ public sealed class FailurePickItem : ObservableObject
 
     public event Action<FailurePickItem>? SelectionChanged;
 }
+
+/// <summary>忙碌遮罩流程日志的一行。</summary>
+public sealed record BusyProcessStep(string Time, string Stage, string Detail, string Marker);

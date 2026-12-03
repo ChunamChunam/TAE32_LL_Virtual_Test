@@ -40,14 +40,22 @@ public static class DependencyInjection
 
         services.AddSingleton<ITestPlanStore, TestPlanStore>();
         services.AddSingleton<ITestSuiteStore, TestSuiteStore>();
-        services.AddSingleton<ITestBatchService, TestBatchService>();
+        var resolvedLogDir = logDirectory ?? Path.Combine(Path.GetTempPath(), "tae32_ll_logs");
+        services.AddSingleton<ITestBatchService>(sp =>
+            new TestBatchService(
+                sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
+                sp.GetRequiredService<ILLTestEngine>(),
+                sp.GetRequiredService<ITestSuiteStore>(),
+                sp.GetRequiredService<ICompilerService>(),
+                sp.GetRequiredService<IVirtualMcuService>(),
+                resolvedLogDir));
         services.AddSingleton<ITestAnalyticsService, TestAnalyticsService>();
         services.AddSingleton<ITestReportService, TestReportService>();
         services.AddSingleton<ISystemMaintenanceService>(sp =>
             new SystemMaintenanceService(
                 sp.GetRequiredService<IDbContextFactory<AppDbContext>>(),
                 sqliteDbPath,
-                logDirectory ?? Path.Combine(Path.GetTempPath(), "tae32_ll_logs")));
+                resolvedLogDir));
 
         return services;
     }

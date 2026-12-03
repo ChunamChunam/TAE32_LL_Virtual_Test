@@ -317,12 +317,20 @@ public sealed class LlTestEngine : ILLTestEngine
 
             run.VirtualMcuId = mcuId;
 
-            foreach (var init in edit.InitialRegisters)
+            if (edit.InitialRegisters.Count > 0)
             {
-                var v = TestHarnessGenerator.ParseUIntExpression(init.ValueHex);
-                // Seed bypasses W1C (DISR/ISR etc.): normal Write would clear bits we intend to preload.
-                await _mcu.SeedRegisterAsync(mcuId.Value, init.InstanceName, init.MemberName, v,
-                    new VirtualAccessContext { LlFunctionName = "(init)", Note = "测试初始寄存器" }, cancellationToken);
+                foreach (var init in edit.InitialRegisters)
+                {
+                    var v = TestHarnessGenerator.ParseUIntExpression(init.ValueHex);
+                    // Seed bypasses W1C (DISR/ISR etc.): normal Write would clear bits we intend to preload.
+                    await _mcu.SeedRegisterAsync(mcuId.Value, init.InstanceName, init.MemberName, v,
+                        new VirtualAccessContext { LlFunctionName = "(init)", Note = "测试初始寄存器" }, cancellationToken);
+                    L($"预置寄存器 {init.InstanceName}.{init.MemberName} = {init.ValueHex}");
+                }
+            }
+            else
+            {
+                L("无预置寄存器");
             }
             L("开始编译真实 LL 内联函数…");
 
@@ -510,6 +518,7 @@ public sealed class LlTestEngine : ILLTestEngine
                         SourceFile = entity.SourceFile,
                         Note = "ll-native-write"
                     };
+                    L("宿主缓冲回写虚拟 MCU…");
                     await NativeTestHost.SyncBufferToVirtualMcuAsync(
                         _mcu, mcuId.Value, virtualInstance, ptr, map, ctx, timeoutCts.Token, beforeExecute);
 
@@ -608,6 +617,13 @@ public sealed class LlTestEngine : ILLTestEngine
                         ? "断言全部通过（虚拟环境）"
                         : "存在失败断言（虚拟环境）"
             });
+            L(stages[^1].Message);
+            foreach (var a in assertions)
+            {
+                var mark = a.Passed ? "通过" : "失败";
+                var detail = string.IsNullOrWhiteSpace(a.Message) ? string.Empty : $" — {a.Message}";
+                L($"断言[{a.Kind}] {mark}{detail}");
+            }
 
             if (execEx is not null && LlNativeEligibility.IsHostAddressFault(execEx))
             {

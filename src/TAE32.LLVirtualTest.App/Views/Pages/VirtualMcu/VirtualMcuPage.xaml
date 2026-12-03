@@ -20,18 +20,21 @@
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,6">
             <TextBlock VerticalAlignment="Center" Foreground="{StaticResource BrushTextMuted}" Text="芯片" Margin="0,0,8,0"/>
             <ComboBox Width="148" DisplayMemberPath="ModelName"
-                      ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"/>
+                      ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"
+                      helpers:ComboBoxAssist.Placeholder="请选择芯片"/>
           </StackPanel>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,6">
             <TextBlock VerticalAlignment="Center" Foreground="{StaticResource BrushTextMuted}" Text="MCU 实例" Margin="0,0,8,0"/>
             <ComboBox Width="200" DisplayMemberPath="DisplayName"
-                      ItemsSource="{Binding McuInstances}" SelectedItem="{Binding SelectedMcu}"/>
+                      ItemsSource="{Binding McuInstances}" SelectedItem="{Binding SelectedMcu}"
+                      helpers:ComboBoxAssist.Placeholder="请选择 MCU 实例"/>
           </StackPanel>
           <Button Content="创建并初始化" Command="{Binding CreateAndInitCommand}" Margin="0,0,6,6" Padding="10,5"/>
           <Button Content="复位" Command="{Binding ResetMcuCommand}" Margin="0,0,6,6" Padding="10,5"/>
           <Button Content="快照" Command="{Binding TakeSnapshotCommand}" Margin="0,0,6,6" Padding="10,5"/>
           <ComboBox Width="168" Margin="0,0,6,6" ItemsSource="{Binding Snapshots}"
                     SelectedItem="{Binding SelectedSnapshot}" DisplayMemberPath="Label"
+                    helpers:ComboBoxAssist.Placeholder="请选择快照"
                     ToolTip="选择快照后点「恢复」" VerticalAlignment="Center"/>
           <Button Content="恢复" Command="{Binding RestoreSnapshotCommand}" Margin="0,0,6,6" Padding="10,5"/>
           <Button Style="{StaticResource DangerButtonStyle}" Content="销毁"

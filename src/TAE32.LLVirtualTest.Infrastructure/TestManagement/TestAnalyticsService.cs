@@ -171,7 +171,7 @@ public sealed class TestAnalyticsService : ITestAnalyticsService
             .OrderBy(x => x.Status, StringComparer.Ordinal)
             .ThenBy(x => x.TestCase?.FunctionName ?? "", StringComparer.Ordinal)
             .ThenBy(x => x.TestCase?.Name ?? "", StringComparer.Ordinal)
-            .Select(MapRunDetailItem)
+            .Select(r => MapRunDetailItem(r, fullLogs: true))
             .ToList();
     }
 
@@ -276,7 +276,7 @@ public sealed class TestAnalyticsService : ITestAnalyticsService
         var row = await db.LlTestRuns.AsNoTracking()
             .Include(x => x.TestCase)
             .FirstOrDefaultAsync(x => x.Id == runId, ct);
-        return row is null ? null : MapFailureItem(row);
+        return row is null ? null : MapRunDetailItem(row, fullLogs: true);
     }
 
     public async Task<int> DeleteFailureRunsFilteredAsync(
@@ -335,7 +335,10 @@ public sealed class TestAnalyticsService : ITestAnalyticsService
         return q;
     }
 
-    private static FailureAnalysisItem MapFailureItem(Core.Entities.LlTestRun r)
+    private static FailureAnalysisItem MapFailureItem(Core.Entities.LlTestRun r) =>
+        MapRunDetailItem(r, fullLogs: false);
+
+    private static FailureAnalysisItem MapRunDetailItem(Core.Entities.LlTestRun r, bool fullLogs = false)
     {
         var regs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -347,48 +350,31 @@ public sealed class TestAnalyticsService : ITestAnalyticsService
         }
         catch { /* ignore */ }
 
-        return MapRunDetailItem(r, regs);
-    }
-
-    private static FailureAnalysisItem MapRunDetailItem(Core.Entities.LlTestRun r)
-    {
-        var regs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        return new FailureAnalysisItem
         {
-            var trace = JsonSerializer.Deserialize<List<VirtualAccessRecord>>(r.AccessTraceJson ?? "[]") ?? new();
-            foreach (var t in trace)
-                if (!string.IsNullOrWhiteSpace(t.RegisterName))
-                    regs.Add(t.RegisterName);
-        }
-        catch { /* ignore */ }
-
-        return MapRunDetailItem(r, regs);
+            RunId = r.Id,
+            TestCaseId = r.LlTestCaseId,
+            CaseName = r.TestCase?.Name ?? "",
+            FunctionName = r.TestCase?.FunctionName ?? "",
+            SourceFile = r.TestCase?.SourceFile,
+            Status = r.Status,
+            FailureReason = r.FailureReason,
+            CompileSucceeded = r.CompileSucceeded,
+            CompileLogExcerpt = fullLogs ? r.CompileLog : Truncate(r.CompileLog, 800),
+            AssertionResultsJson = r.AssertionResultsJson,
+            AccessTraceJson = fullLogs ? r.AccessTraceJson : Truncate(r.AccessTraceJson, 16000),
+            RelatedRegisters = regs.Count == 0 ? null : string.Join(", ", regs.Take(20)),
+            StartedAtUtc = r.StartedAtUtc,
+            DurationMs = r.DurationMs,
+            ReturnValueText = r.ReturnValueText,
+            AssertionsPassed = r.AssertionsPassed,
+            ExecutionLogExcerpt = fullLogs ? r.ExecutionLog : Truncate(r.ExecutionLog, 800),
+            ParametersJson = fullLogs ? r.TestCase?.ParametersJson : Truncate(r.TestCase?.ParametersJson, 4000),
+            InitialRegistersJson = fullLogs ? r.TestCase?.InitialRegistersJson : Truncate(r.TestCase?.InitialRegistersJson, 2000),
+            RegisterWritesSummary = BuildRegisterWritesSummary(r.AccessTraceJson),
+            StagesJson = fullLogs ? r.StagesJson : Truncate(r.StagesJson, 4000)
+        };
     }
-
-    private static FailureAnalysisItem MapRunDetailItem(Core.Entities.LlTestRun r, HashSet<string> regs) => new()
-    {
-        RunId = r.Id,
-        TestCaseId = r.LlTestCaseId,
-        CaseName = r.TestCase?.Name ?? "",
-        FunctionName = r.TestCase?.FunctionName ?? "",
-        SourceFile = r.TestCase?.SourceFile,
-        Status = r.Status,
-        FailureReason = r.FailureReason,
-        CompileSucceeded = r.CompileSucceeded,
-        CompileLogExcerpt = Truncate(r.CompileLog, 800),
-        AssertionResultsJson = r.AssertionResultsJson,
-        AccessTraceJson = Truncate(r.AccessTraceJson, 16000),
-        RelatedRegisters = regs.Count == 0 ? null : string.Join(", ", regs.Take(20)),
-        StartedAtUtc = r.StartedAtUtc,
-        DurationMs = r.DurationMs,
-        ReturnValueText = r.ReturnValueText,
-        AssertionsPassed = r.AssertionsPassed,
-        ExecutionLogExcerpt = Truncate(r.ExecutionLog, 800),
-        ParametersJson = Truncate(r.TestCase?.ParametersJson, 4000),
-        InitialRegistersJson = Truncate(r.TestCase?.InitialRegistersJson, 2000),
-        RegisterWritesSummary = BuildRegisterWritesSummary(r.AccessTraceJson),
-        StagesJson = Truncate(r.StagesJson, 4000)
-    };
 
     private static string? BuildRegisterWritesSummary(string? accessTraceJson)
     {

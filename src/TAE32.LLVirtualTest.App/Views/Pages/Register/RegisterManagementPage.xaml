@@ -22,12 +22,14 @@
         <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
           <TextBlock Style="{StaticResource FilterLabelStyle}" Text="芯片"/>
           <ComboBox Style="{StaticResource FilterComboBoxStyle}" DisplayMemberPath="ModelName"
-                    ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"/>
+                    ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"
+                    helpers:ComboBoxAssist.Placeholder="请选择芯片"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
           <TextBlock Style="{StaticResource FilterLabelStyle}" Text="外设"/>
           <ComboBox Style="{StaticResource FilterComboBoxStyle}" DisplayMemberPath="Name"
                     ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"
+                    helpers:ComboBoxAssist.Placeholder="外设 / 全部"
                     ToolTip="外设模块（如 GPIO / ADC）"/>
         </StackPanel>
         <CheckBox Content="隐藏保留位" IsChecked="{Binding HideReserved}"

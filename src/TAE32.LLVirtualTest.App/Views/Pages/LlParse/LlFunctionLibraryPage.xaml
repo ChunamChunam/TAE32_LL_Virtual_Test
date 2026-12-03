@@ -51,12 +51,14 @@
               <StackPanel Orientation="Horizontal" Margin="0,0,12,6" VerticalAlignment="Center">
                 <TextBlock Style="{StaticResource FilterLabelStyle}" Text="外设"/>
                 <ComboBox Style="{StaticResource FilterComboBoxStyle}" Width="120"
-                          ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"/>
+                          ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"
+                          helpers:ComboBoxAssist.Placeholder="外设 / 全部"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal" Margin="0,0,12,6" VerticalAlignment="Center">
                 <TextBlock Style="{StaticResource FilterLabelStyle}" Text="芯片"/>
                 <ComboBox Style="{StaticResource FilterComboBoxStyle}" Width="120"
-                          ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"/>
+                          ItemsSource="{Binding ChipFilters}" SelectedItem="{Binding SelectedChip}"
+                          helpers:ComboBoxAssist.Placeholder="请选择芯片"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal" Margin="0,0,12,6" VerticalAlignment="Center">
                 <TextBlock Style="{StaticResource FilterLabelStyle}" Text="形式"/>

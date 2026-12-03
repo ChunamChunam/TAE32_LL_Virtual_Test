@@ -101,16 +101,19 @@
                 <ComboBox ItemsSource="{Binding ChipFilterOptions}"
                           SelectedItem="{Binding PlanChip}"
                           IsEditable="False"
+                          helpers:ComboBoxAssist.Placeholder="请选择芯片型号"
                           ToolTip="已导入 SDK 解析入库的全部芯片型号（每包通常 1 个）；默认选中当前激活 SDK 对应型号"/>
                 <TextBlock Text="外设范围" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
                 <ComboBox ItemsSource="{Binding PeripheralFilters}"
                           SelectedItem="{Binding PlanPeripheral}"
                           IsEditable="False"
+                          helpers:ComboBoxAssist.Placeholder="请选择外设，或选「(全部)」"
                           ToolTip="列表仅含当前芯片型号下的外设；选具体名 = 仅该外设；选「(全部)」= 该芯片全部外设"/>
                 <TextBlock Text="随芯片型号联动；选「(全部)」= 该芯片全部外设" Foreground="{StaticResource BrushTextMuted}"
                            FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
                 <TextBlock Text="测试类型" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
-                <TextBox Text="{Binding PlanTestType, UpdateSourceTrigger=PropertyChanged}"/>
+                <TextBox Text="{Binding PlanTestType, UpdateSourceTrigger=PropertyChanged}"
+                         helpers:TextBoxAssist.Placeholder="如 Functional / Smoke（可留空）"/>
                 <WrapPanel Margin="0,12,0,0">
                   <Button Content="保存计划" Command="{Binding SavePlanCommand}"/>
                   <Button Content="复制" Command="{Binding DuplicatePlanCommand}"/>
@@ -322,6 +325,9 @@
                 <Button Style="{StaticResource SecondaryButtonStyle}" Content="导出此批次报告" Margin="0,0,6,4"
                         Command="{Binding ExportSelectedBatchReportCommand}"
                         ToolTip="导出当前选中批次的全部运行记录"/>
+                <Button Style="{StaticResource SecondaryButtonStyle}" Content="打开完整日志" Margin="0,0,6,4"
+                        Command="{Binding OpenBatchLogFolderCommand}"
+                        ToolTip="打开该批次落盘的 process.log / cases/*.log（含完整执行记录）"/>
                 <TextBlock VerticalAlignment="Center" Margin="4,0,0,4"
                            Foreground="{StaticResource BrushAccent}" Text="{Binding ProgressText}"/>
               </WrapPanel>
@@ -849,21 +855,62 @@
       <TextBlock Foreground="{StaticResource BrushTextMuted}" Text="{Binding StatusText}" TextWrapping="Wrap" FontSize="12"/>
     </Border>
 
-    <!-- Busy overlay -->
+    <!-- Busy overlay：紧凑尺寸 + 用例内详细步骤 -->
     <Border Grid.RowSpan="3" Style="{StaticResource ModalOverlayStyle}"
             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
       <Border Style="{StaticResource ModalBusyCardStyle}">
-        <StackPanel>
-          <ProgressBar IsIndeterminate="True" Height="4" Width="280" Margin="0,0,0,16"
-                       HorizontalAlignment="Center"
-                       Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
-          <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
-                     FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"/>
-          <TextBlock Text="请勿关闭窗口；大批量执行可能耗时较长" Foreground="{StaticResource BrushTextMuted}"
-                     FontSize="12" TextAlignment="Center"/>
-          <Button Content="取消执行" Command="{Binding CancelBatchCommand}" Margin="0,20,0,0"
-                  HorizontalAlignment="Center"/>
-        </StackPanel>
+        <DockPanel LastChildFill="True" MaxHeight="340" Width="360">
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="{Binding BusyStageText}" Foreground="{StaticResource BrushAccent}"
+                       FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <ProgressBar Height="4" Minimum="0" Maximum="100" Margin="0,0,0,8"
+                         Value="{Binding ProgressPercent}"
+                         IsIndeterminate="{Binding BusyProgressIndeterminate}"
+                         Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
+            <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
+                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"
+                       MaxHeight="36" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" Orientation="Horizontal"
+                      HorizontalAlignment="Center">
+            <Button Content="复制日志" Command="{Binding CopyBusyLogCommand}" Margin="0,0,8,0"
+                    Style="{StaticResource SecondaryButtonStyle}"/>
+            <Button Content="取消执行" Command="{Binding CancelBatchCommand}"/>
+          </StackPanel>
+
+          <Border Background="{StaticResource BrushBgInput}" BorderBrush="{StaticResource BrushBorder}"
+                  BorderThickness="1" CornerRadius="4" Padding="0" MinHeight="160">
+            <!-- 不用 TextBox：自定义模板/居中逻辑会打乱多行滚动；列表 + 复制按钮更稳 -->
+            <ScrollViewer x:Name="BusyProcessScroll"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          CanContentScroll="False"
+                          Padding="6,4"
+                          PreviewMouseWheel="OnBusyProcessScrollWheel">
+              <ItemsControl ItemsSource="{Binding BusyProcessLog}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel/>
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Margin="0,1" FontSize="10.5" TextWrapping="Wrap"
+                               FontFamily="{StaticResource AppMonoFontFamily}"
+                               Foreground="{StaticResource BrushTextPrimary}">
+                      <Run Text="{Binding Time, Mode=OneWay}" Foreground="{StaticResource BrushTextMuted}"/>
+                      <Run Text=" "/>
+                      <Run Text="{Binding Marker, Mode=OneWay}" FontWeight="SemiBold"/>
+                      <Run Text=" "/>
+                      <Run Text="{Binding Detail, Mode=OneWay}"/>
+                    </TextBlock>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
+        </DockPanel>
       </Border>
     </Border>
   </Grid>

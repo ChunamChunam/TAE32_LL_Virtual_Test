@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TAE32.LLVirtualTest.Core.Entities;
@@ -13,19 +14,24 @@ public sealed class TestBatchService : ITestBatchService
     private readonly ITestSuiteStore _suites;
     private readonly ICompilerService _compiler;
     private readonly IVirtualMcuService _mcu;
+    private readonly string _logRoot;
 
     public TestBatchService(
         IDbContextFactory<AppDbContext> dbFactory,
         ILLTestEngine engine,
         ITestSuiteStore suites,
         ICompilerService compiler,
-        IVirtualMcuService mcu)
+        IVirtualMcuService mcu,
+        string? logDirectory = null)
     {
         _dbFactory = dbFactory;
         _engine = engine;
         _suites = suites;
         _compiler = compiler;
         _mcu = mcu;
+        _logRoot = string.IsNullOrWhiteSpace(logDirectory)
+            ? Path.Combine(Path.GetTempPath(), "tae32_ll_logs")
+            : logDirectory;
     }
 
     public async Task<TestBatchRun> RunAsync(
@@ -41,9 +47,10 @@ public sealed class TestBatchService : ITestBatchService
         CompilerEnvironmentInfo? env = null;
         try { env = await _compiler.CheckEnvironmentAsync(request.SdkProjectId, cancellationToken: cancellationToken); } catch { /* optional */ }
 
+        var batchId = Guid.NewGuid();
         var batch = new TestBatchRun
         {
-            Id = Guid.NewGuid(),
+            Id = batchId,
             SdkProjectId = request.SdkProjectId,
             TestPlanId = request.TestPlanId,
             TestSuiteId = request.TestSuiteId,
@@ -55,9 +62,37 @@ public sealed class TestBatchService : ITestBatchService
             SdkVersion = project.Version,
             ChipModelName = request.ScopeKind == "Chip" ? request.ScopeValue : null,
             TotalCount = caseIds.Count,
-            LogDirectory = Path.Combine(Path.GetTempPath(), "tae32_ll_test_work", "batch"),
+            LogDirectory = Path.Combine(_logRoot, "batches", batchId.ToString("N")),
             StartedAtUtc = DateTime.UtcNow
         };
+        Directory.CreateDirectory(batch.LogDirectory);
+        Directory.CreateDirectory(Path.Combine(batch.LogDirectory, "cases"));
+        var processLogPath = Path.Combine(batch.LogDirectory, "process.log");
+        await File.WriteAllTextAsync(
+            processLogPath,
+            $"# TAE32 batch {batch.Id:N}  started {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n"
+            + $"# Scope={batch.ScopeKind}/{batch.ScopeValue}  Cases={caseIds.Count}\n\n",
+            cancellationToken);
+
+        void AppendProcessLog(string? message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            try
+            {
+                File.AppendAllText(
+                    processLogPath,
+                    $"[{DateTime.Now:HH:mm:ss}] {message.TrimEnd()}\n");
+            }
+            catch { /* ignore IO */ }
+        }
+
+        IProgress<TestBatchProgress>? uiProgress = progress;
+        progress = new Progress<TestBatchProgress>(p =>
+        {
+            AppendProcessLog(p.Message);
+            uiProgress?.Report(p);
+        });
+
         db.TestBatchRuns.Add(batch);
         await db.SaveChangesAsync(cancellationToken);
 
@@ -78,7 +113,8 @@ public sealed class TestBatchService : ITestBatchService
                     Total = caseIds.Count,
                     Completed = 0,
                     CurrentCaseName = string.Empty,
-                    Message = $"装载共享虚拟 MCU（寄存器全量一次，共 {caseIds.Count} 条）…"
+                    Stage = "LoadMcu",
+                    Message = $"① 装载共享虚拟 MCU（寄存器全量一次，共 {caseIds.Count} 条）…"
                 });
                 var shared = await _mcu.CreateAsync(new VirtualMcuCreateOptions
                 {
@@ -97,11 +133,22 @@ public sealed class TestBatchService : ITestBatchService
                     Total = caseIds.Count,
                     Completed = 0,
                     CurrentCaseName = string.Empty,
-                    Message = "预热静态分析宏目录（SQLite RegisterMacroReferences）…"
+                    Stage = "WarmupMacros",
+                    Message = "② 预热静态分析宏目录（SQLite RegisterMacroReferences）…"
                 });
                 await TAE32.LLVirtualTest.Infrastructure.TestEngine.SdkMacroSemanticCatalog
                     .TryLoadFromDbAsync(_dbFactory, request.SdkProjectId, cancellationToken)
                     .ConfigureAwait(false);
+
+                progress?.Report(new TestBatchProgress
+                {
+                    BatchRunId = batch.Id,
+                    Total = caseIds.Count,
+                    Completed = 0,
+                    CurrentCaseName = string.Empty,
+                    Stage = "RunCase",
+                    Message = $"③ 开始逐条执行用例（共享虚拟 MCU，共 {caseIds.Count} 条）"
+                });
             }
 
             foreach (var caseId in caseIds)
@@ -117,11 +164,35 @@ public sealed class TestBatchService : ITestBatchService
                     Total = caseIds.Count,
                     Completed = completed,
                     CurrentCaseName = caseName,
-                    Message = $"正在执行 {current}/{caseIds.Count}：{caseName}（共享虚拟 MCU）"
+                    Stage = "RunCase",
+                    Message = $"③ 执行 {current}/{caseIds.Count}：{caseName}"
                 });
 
                 cancellationToken.ThrowIfCancellationRequested();
                 var mcuId = sharedMcuId;
+                // Forward per-case engine steps (compile / native / assert) into batch progress.
+                // UI 可截断；落盘 process.log 保留完整行。
+                var caseLog = new Progress<string>(msg =>
+                {
+                    if (string.IsNullOrWhiteSpace(msg)) return;
+                    foreach (var line in msg.Replace("\r\n", "\n").Split('\n'))
+                    {
+                        var full = line.TrimEnd();
+                        if (string.IsNullOrWhiteSpace(full)) continue;
+                        AppendProcessLog($"　　· {full}");
+                        var t = full.Trim();
+                        if (t.Length > 180) t = t[..177] + "…";
+                        uiProgress?.Report(new TestBatchProgress
+                        {
+                            BatchRunId = batch.Id,
+                            Total = caseIds.Count,
+                            Completed = completed,
+                            CurrentCaseName = caseName,
+                            Stage = "CaseDetail",
+                            Message = $"　　· {t}"
+                        });
+                    }
+                });
                 var result = await Task.Run(
                         () => _engine.RunCaseAsync(
                             new LlTestRunRequest
@@ -130,13 +201,15 @@ public sealed class TestBatchService : ITestBatchService
                                 ExistingVirtualMcuId = mcuId,
                                 DestroyVirtualMcuOnComplete = false
                             },
-                            null,
+                            caseLog,
                             cancellationToken),
                         cancellationToken)
                     .ConfigureAwait(false);
                 runIds.Add(result.RunId);
                 completed++;
                 ApplyStatus(batch, result.Status, result.CompileSucceeded);
+                await WriteCaseLogFileAsync(batch.LogDirectory!, current, caseName, result, cancellationToken)
+                    .ConfigureAwait(false);
 
                 progress?.Report(new TestBatchProgress
                 {
@@ -144,21 +217,47 @@ public sealed class TestBatchService : ITestBatchService
                     Total = caseIds.Count,
                     Completed = completed,
                     CurrentCaseName = caseName,
-                    Message = $"{completed}/{caseIds.Count} 完成：{caseName} → {result.Status}"
+                    Stage = "CaseDone",
+                    CaseStatus = result.Status.ToString(),
+                    Message = $"　└ 完成 {completed}/{caseIds.Count}：{caseName} → {result.Status}"
                 });
             }
 
             batch.Status = "Completed";
+            progress?.Report(new TestBatchProgress
+            {
+                BatchRunId = batch.Id,
+                Total = caseIds.Count,
+                Completed = completed,
+                Stage = "Finish",
+                Message = $"④ 汇总：通过 {batch.PassedCount}，失败 {batch.FailedCount}，错误 {batch.ErrorCount}，编译失败 {batch.CompileFailCount}"
+            });
         }
         catch (OperationCanceledException)
         {
             batch.Status = "Cancelled";
             batch.CancelledCount++;
+            progress?.Report(new TestBatchProgress
+            {
+                BatchRunId = batch.Id,
+                Total = caseIds.Count,
+                Completed = completed,
+                Stage = "Finish",
+                Message = $"④ 已取消：已完成 {completed}/{caseIds.Count}"
+            });
         }
         catch (Exception ex)
         {
             batch.Status = "Error";
             batch.Notes = ex.Message;
+            progress?.Report(new TestBatchProgress
+            {
+                BatchRunId = batch.Id,
+                Total = caseIds.Count,
+                Completed = completed,
+                Stage = "Finish",
+                Message = $"④ 批次异常：{ex.Message}"
+            });
         }
         finally
         {
@@ -180,6 +279,22 @@ public sealed class TestBatchService : ITestBatchService
             batch.AverageDurationMs = durations.Count == 0 ? 0 : durations.Average();
         }
 
+        try
+        {
+            await File.AppendAllTextAsync(
+                processLogPath,
+                $"\n# finished {DateTime.Now:yyyy-MM-dd HH:mm:ss}  status={batch.Status}"
+                + $"  passed={batch.PassedCount} failed={batch.FailedCount}"
+                + $" error={batch.ErrorCount} compileFail={batch.CompileFailCount}\n"
+                + $"# cases dir: {Path.Combine(batch.LogDirectory!, "cases")}\n",
+                cancellationToken);
+            await File.WriteAllTextAsync(
+                Path.Combine(batch.LogDirectory!, "summary.txt"),
+                BuildBatchSummary(batch, runIds),
+                cancellationToken);
+        }
+        catch { /* ignore IO */ }
+
         await using (var db2 = await _dbFactory.CreateDbContextAsync(cancellationToken))
         {
             db2.TestBatchRuns.Update(batch);
@@ -187,6 +302,68 @@ public sealed class TestBatchService : ITestBatchService
         }
 
         return batch;
+    }
+
+    private static string BuildBatchSummary(TestBatchRun batch, IReadOnlyList<Guid> runIds)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"BatchId: {batch.Id:N}");
+        sb.AppendLine($"Status: {batch.Status}");
+        sb.AppendLine($"Scope: {batch.ScopeKind} / {batch.ScopeValue}");
+        sb.AppendLine($"Total: {batch.TotalCount}");
+        sb.AppendLine($"Passed: {batch.PassedCount}");
+        sb.AppendLine($"Failed: {batch.FailedCount}");
+        sb.AppendLine($"Error: {batch.ErrorCount}");
+        sb.AppendLine($"CompileFail: {batch.CompileFailCount}");
+        sb.AppendLine($"Cancelled: {batch.CancelledCount}");
+        sb.AppendLine($"LogDirectory: {batch.LogDirectory}");
+        sb.AppendLine($"ProcessLog: {Path.Combine(batch.LogDirectory ?? "", "process.log")}");
+        sb.AppendLine("RunIds:");
+        foreach (var id in runIds)
+            sb.AppendLine($"  {id:N}");
+        return sb.ToString();
+    }
+
+    private static async Task WriteCaseLogFileAsync(
+        string batchLogDir,
+        int index,
+        string caseName,
+        LlTestRunResult result,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var safeName = string.Join("_", caseName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+            if (safeName.Length > 80) safeName = safeName[..80];
+            var path = Path.Combine(batchLogDir, "cases", $"{index:D4}_{safeName}_{result.Status}.log");
+            var sb = new StringBuilder();
+            sb.AppendLine($"Case: {caseName}");
+            sb.AppendLine($"RunId: {result.RunId:N}");
+            sb.AppendLine($"Status: {result.Status}");
+            sb.AppendLine($"DurationMs: {result.DurationMs}");
+            sb.AppendLine($"CompileSucceeded: {result.CompileSucceeded}");
+            sb.AppendLine($"Return: {result.ReturnValueText ?? "—"}");
+            if (!string.IsNullOrWhiteSpace(result.FailureReason))
+                sb.AppendLine($"FailureReason: {result.FailureReason}");
+            sb.AppendLine();
+            sb.AppendLine("=== Stages ===");
+            foreach (var s in result.Stages)
+                sb.AppendLine($"[{s.Stage}] {(s.Succeeded ? "OK" : "FAIL")} {s.Message}");
+            sb.AppendLine();
+            sb.AppendLine("=== ExecutionLog ===");
+            sb.AppendLine(result.ExecutionLog);
+            sb.AppendLine();
+            sb.AppendLine("=== CompileLog ===");
+            sb.AppendLine(result.CompileLog);
+            sb.AppendLine();
+            sb.AppendLine("=== Assertions ===");
+            sb.AppendLine(JsonSerializer.Serialize(result.AssertionResults, new JsonSerializerOptions { WriteIndented = true }));
+            sb.AppendLine();
+            sb.AppendLine("=== AccessTrace ===");
+            sb.AppendLine(JsonSerializer.Serialize(result.AccessTrace, new JsonSerializerOptions { WriteIndented = true }));
+            await File.WriteAllTextAsync(path, sb.ToString(), cancellationToken).ConfigureAwait(false);
+        }
+        catch { /* ignore IO */ }
     }
 
     public async Task<IReadOnlyList<TestBatchRun>> ListHistoryAsync(
