@@ -22,9 +22,10 @@
         TextOptions.TextFormattingMode="Display"
         StateChanged="OnWindowStateChanged">
   <shell:WindowChrome.WindowChrome>
+    <!-- GlassFrameThickness=1 keeps DWM resize edges without a visible outer gap. -->
     <shell:WindowChrome CaptionHeight="40"
                          ResizeBorderThickness="6"
-                         GlassFrameThickness="0"
+                         GlassFrameThickness="1"
                          CornerRadius="0"
                          UseAeroCaptionButtons="False"/>
   </shell:WindowChrome.WindowChrome>
@@ -68,7 +69,9 @@
     </DataTemplate>
   </Window.Resources>
 
-  <Border BorderBrush="{StaticResource BrushBorder}" BorderThickness="1">
+  <Border x:Name="RootChromeBorder"
+          BorderBrush="{StaticResource BrushBorder}" BorderThickness="1"
+          Background="{StaticResource BrushBgDeep}">
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="40"/>
