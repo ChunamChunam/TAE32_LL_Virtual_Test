@@ -470,7 +470,7 @@
     </Setter>
   </Style>
 
-  <!-- Single separator + drag hit-area on the right edge of each header -->
+  <!-- Single separator + drag hit-area on the right edge of each header (no hover highlight) -->
   <Style x:Key="DataGridColumnHeaderGripperRightStyle" TargetType="Thumb">
     <Setter Property="Width" Value="8"/>
     <Setter Property="Background" Value="Transparent"/>
@@ -479,16 +479,9 @@
       <Setter.Value>
         <ControlTemplate TargetType="Thumb">
           <Border Background="Transparent">
-            <Border x:Name="Line" Width="1" HorizontalAlignment="Center"
-                    Background="{StaticResource BrushBorder}" Opacity="0.7"/>
+            <Border Width="1" HorizontalAlignment="Center"
+                    Background="{StaticResource BrushBorder}"/>
           </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Line" Property="Background" Value="{StaticResource BrushAccent}"/>
-              <Setter TargetName="Line" Property="Opacity" Value="1"/>
-              <Setter TargetName="Line" Property="Width" Value="2"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>
