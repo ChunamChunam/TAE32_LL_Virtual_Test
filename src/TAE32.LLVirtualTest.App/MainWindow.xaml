@@ -11,6 +11,11 @@
         WindowStyle="None"
         ResizeMode="CanResize"
         Background="{StaticResource BrushBgDeep}"
+        FontFamily="{StaticResource AppFontFamily}"
+        FontSize="{StaticResource AppFontSize}"
+        TextElement.FontFamily="{StaticResource AppFontFamily}"
+        TextElement.FontSize="{StaticResource AppFontSize}"
+        TextElement.Foreground="{StaticResource BrushTextPrimary}"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -75,20 +80,37 @@
               BorderBrush="{StaticResource BrushBorder}" BorderThickness="0,0,0,1">
         <DockPanel Margin="4,0,4,0" LastChildFill="True">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButtonStyle}" Content="&#xE921;"
+            <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButtonStyle}"
                     ToolTip="最小化" Click="OnMinimizeClick"
-                    shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-            <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButtonStyle}" Content="&#xE922;"
+                    shell:WindowChrome.IsHitTestVisibleInChrome="True">
+              <Path Width="10" Height="10" Stretch="None" StrokeThickness="1.25"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="M 0.5,5 L 9.5,5"/>
+            </Button>
+            <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButtonStyle}"
                     ToolTip="最大化" Click="OnMaximizeClick"
-                    shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-            <Button Style="{StaticResource TitleBarCloseButtonStyle}" Content="&#xE8BB;"
+                    shell:WindowChrome.IsHitTestVisibleInChrome="True">
+              <Grid Width="10" Height="10">
+                <Path x:Name="MaximizeGlyph" Stretch="None" StrokeThickness="1.25"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z"/>
+                <Path x:Name="RestoreGlyph" Visibility="Collapsed" Stretch="None" StrokeThickness="1.25"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M 2.5,2.5 H 9.5 V 7.5 H 2.5 Z M 0.5,4.5 V 9.5 H 7.5"/>
+              </Grid>
+            </Button>
+            <Button Style="{StaticResource TitleBarCloseButtonStyle}"
                     ToolTip="关闭" Click="OnCloseClick"
-                    shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    shell:WindowChrome.IsHitTestVisibleInChrome="True">
+              <Path Width="10" Height="10" Stretch="None" StrokeThickness="1.25"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="M 1,1 L 9,9 M 9,1 L 1,9"/>
+            </Button>
           </StackPanel>
           <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-            <Border Width="22" Height="22" CornerRadius="5" Background="#FF1A2E28"
-                    BorderBrush="{StaticResource BrushAccent}" BorderThickness="1" Margin="0,0,10,0">
-              <TextBlock Text="T" FontWeight="Bold" FontSize="12" Foreground="{StaticResource BrushAccent}"
+            <Border Width="20" Height="20" CornerRadius="2" Background="{StaticResource BrushAccent}"
+                    Margin="0,0,10,0">
+              <TextBlock Text="T" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource BrushOnAccent}"
                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <TextBlock Text="TAE32 LL Virtual Test" FontSize="12.5" FontWeight="SemiBold"
@@ -137,7 +159,7 @@
                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                           HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
 
-          <Border Grid.Row="1" Background="#FF0C1015" BorderBrush="{StaticResource BrushBorder}"
+          <Border Grid.Row="1" Background="{StaticResource BrushStatusBar}" BorderBrush="{StaticResource BrushBorder}"
                   BorderThickness="0,1,0,0" Padding="12,0">
             <DockPanel>
               <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource BrushTextMuted}" VerticalAlignment="Center"/>

@@ -38,6 +38,8 @@ public partial class TestManagementViewModel : ObservableObject
     /// <summary>All parsed chip ModelName values across imported SDK projects.</summary>
     public ObservableCollection<string> ChipFilterOptions { get; } = new();
     private readonly Dictionary<string, Guid> _chipIdsByModel = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Guid> _chipSdkProjectByModel = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressPlanChipPeripheralReload;
     public ObservableCollection<int> AvailableCasePageSizeOptions { get; } = new() { 50, 100, 200, 300 };
     public ObservableCollection<string> SectionTabs { get; } = new()
     {
@@ -218,8 +220,8 @@ public partial class TestManagementViewModel : ObservableObject
             PeripheralFilters.Clear();
             PeripheralFilters.Add("(全部)");
             ChipFilterOptions.Clear();
-            ChipFilterOptions.Add("(全部)");
             _chipIdsByModel.Clear();
+            _chipSdkProjectByModel.Clear();
             SelectedCaseIds.Clear();
             await ReloadPlansAsync();
             await ReloadSuitesAsync();
@@ -232,14 +234,8 @@ public partial class TestManagementViewModel : ObservableObject
             return;
         }
 
-        PeripheralFilters.Clear();
-        PeripheralFilters.Add("(全部)");
-        foreach (var p in await _data.GetPeripheralsAsync(project.Id))
-            PeripheralFilters.Add(p.Name);
-        if (string.IsNullOrWhiteSpace(PlanPeripheral))
-            PlanPeripheral = "(全部)";
-
         await ReloadChipOptionsAsync(project.Id);
+        await ReloadPeripheralFiltersForPlanChipAsync();
 
         // Only load the active tab (+ shared plan list used by suite/run actions).
         await ReloadPlansAsync();
@@ -253,6 +249,7 @@ public partial class TestManagementViewModel : ObservableObject
         var activeProjectChips = allChips.Where(c => c.SdkProjectId == activeProjectId).ToList();
 
         _chipIdsByModel.Clear();
+        _chipSdkProjectByModel.Clear();
         ChipFilterOptions.Clear();
 
         // One SDK package normally yields one chip family; merge options from every imported project.
@@ -266,6 +263,7 @@ public partial class TestManagementViewModel : ObservableObject
             var model = preferred.ModelName.Trim();
             if (_chipIdsByModel.ContainsKey(model)) continue;
             _chipIdsByModel[model] = preferred.Id;
+            _chipSdkProjectByModel[model] = preferred.SdkProjectId;
             ChipFilterOptions.Add(model);
         }
 
@@ -274,20 +272,28 @@ public partial class TestManagementViewModel : ObservableObject
             && !ChipFilterOptions.Contains(PlanChip, StringComparer.OrdinalIgnoreCase))
             ChipFilterOptions.Insert(0, PlanChip);
 
-        if (ChipFilterOptions.Count == 0)
+        _suppressPlanChipPeripheralReload = true;
+        try
         {
-            PlanChip = string.Empty;
-            return;
-        }
+            if (ChipFilterOptions.Count == 0)
+            {
+                PlanChip = string.Empty;
+                return;
+            }
 
-        // Prefer current selection; else default to the active SDK project's parsed chip.
-        if (string.IsNullOrWhiteSpace(PlanChip)
-            || !ChipFilterOptions.Contains(PlanChip, StringComparer.OrdinalIgnoreCase))
+            // Prefer current selection; else default to the active SDK project's parsed chip.
+            if (string.IsNullOrWhiteSpace(PlanChip)
+                || !ChipFilterOptions.Contains(PlanChip, StringComparer.OrdinalIgnoreCase))
+            {
+                var defaultName = activeProjectChips.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.ModelName))?.ModelName.Trim();
+                PlanChip = !string.IsNullOrWhiteSpace(defaultName) && ChipFilterOptions.Contains(defaultName, StringComparer.OrdinalIgnoreCase)
+                    ? defaultName
+                    : ChipFilterOptions[0];
+            }
+        }
+        finally
         {
-            var defaultName = activeProjectChips.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.ModelName))?.ModelName.Trim();
-            PlanChip = !string.IsNullOrWhiteSpace(defaultName) && ChipFilterOptions.Contains(defaultName, StringComparer.OrdinalIgnoreCase)
-                ? defaultName
-                : ChipFilterOptions[0];
+            _suppressPlanChipPeripheralReload = false;
         }
     }
 
@@ -295,6 +301,49 @@ public partial class TestManagementViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(PlanChip)) return null;
         return _chipIdsByModel.TryGetValue(PlanChip.Trim(), out var id) ? id : null;
+    }
+
+    /// <summary>按当前「芯片型号」刷新外设范围，排除其它型号外设。</summary>
+    private async Task ReloadPeripheralFiltersForPlanChipAsync()
+    {
+        var keep = NormalizePeripheralFilter(PlanPeripheral);
+        PeripheralFilters.Clear();
+        PeripheralFilters.Add("(全部)");
+
+        Guid? sdkProjectId = null;
+        Guid? chipId = null;
+        if (!string.IsNullOrWhiteSpace(PlanChip))
+        {
+            var key = PlanChip.Trim();
+            if (_chipSdkProjectByModel.TryGetValue(key, out var sid))
+                sdkProjectId = sid;
+            if (_chipIdsByModel.TryGetValue(key, out var cid))
+                chipId = cid;
+        }
+
+        sdkProjectId ??= ActiveProjectId;
+        if (sdkProjectId is Guid pid)
+        {
+            var list = await _data.GetPeripheralsAsync(pid);
+            IEnumerable<Peripheral> scoped = list;
+            if (chipId is Guid cid)
+                scoped = list.Where(p => p.ChipId is null || p.ChipId == cid);
+
+            foreach (var name in scoped
+                         .Select(p => p.Name)
+                         .Where(n => !string.IsNullOrWhiteSpace(n))
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                PeripheralFilters.Add(name);
+        }
+
+        PlanPeripheral = PeripheralFilters.Contains(keep) ? keep : "(全部)";
+    }
+
+    partial void OnPlanChipChanged(string value)
+    {
+        if (_suppressPlanChipPeripheralReload) return;
+        _ = ReloadPeripheralFiltersForPlanChipAsync();
     }
 
     partial void OnSelectedSectionChanged(string value) => _ = ReloadSectionAsync(value);
@@ -1206,11 +1255,23 @@ public partial class TestManagementViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(chip)
             && !ChipFilterOptions.Contains(chip, StringComparer.OrdinalIgnoreCase))
             ChipFilterOptions.Insert(0, chip);
-        PlanChip = !string.IsNullOrWhiteSpace(chip)
-            ? chip
-            : (ChipFilterOptions.FirstOrDefault() ?? string.Empty);
-        PlanPeripheral = NormalizePeripheralFilter(value.PeripheralFilter);
+
+        // 先设芯片与外设，再按芯片刷新外设列表（避免异步竞态冲掉计划里的外设）
+        _suppressPlanChipPeripheralReload = true;
+        try
+        {
+            PlanChip = !string.IsNullOrWhiteSpace(chip)
+                ? chip
+                : (ChipFilterOptions.FirstOrDefault() ?? string.Empty);
+            PlanPeripheral = NormalizePeripheralFilter(value.PeripheralFilter);
+        }
+        finally
+        {
+            _suppressPlanChipPeripheralReload = false;
+        }
+
         PlanTestType = value.TestType ?? "VirtualMcu";
+        _ = ReloadPeripheralFiltersForPlanChipAsync();
         _ = ReloadSuitesAsync();
     }
 

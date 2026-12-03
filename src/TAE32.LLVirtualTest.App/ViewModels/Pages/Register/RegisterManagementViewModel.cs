@@ -41,6 +41,12 @@ public partial class RegisterManagementViewModel : ObservableObject
     [ObservableProperty] private bool _canGoPrevious;
     [ObservableProperty] private bool _canGoNext;
 
+    /// <summary>解析按钮文案：需先选具体芯片。</summary>
+    public string ParseRegistersButtonText =>
+        SelectedChip is null || SelectedChip.Id == Guid.Empty
+            ? "解析寄存器"
+            : $"解析 {SelectedChip.ModelName}";
+
     public RegisterManagementViewModel(IAppDataService data, IRegisterParser parser, ISdkProjectService projects)
     {
         _data = data;
@@ -59,27 +65,31 @@ public partial class RegisterManagementViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanParse))]
     private async Task ParseRegistersAsync()
     {
-        var project = await _projects.GetCurrentAsync();
-        if (project is null)
+        if (SelectedChip is null || SelectedChip.Id == Guid.Empty)
         {
-            ParseSummaryText = "无可用 SDK 项目";
+            ParseSummaryText = "请先在筛选栏选择要解析的芯片（不能选「全部」）";
             EmptyHint = ParseSummaryText;
             return;
         }
 
+        var chip = SelectedChip;
         IsParsing = true;
         ParseRegistersCommand.NotifyCanExecuteChanged();
-        ParseSummaryText = "寄存器解析进行中…";
+        ParseSummaryText = $"寄存器解析进行中：{chip.ModelName}…";
         EmptyHint = ParseSummaryText;
         try
         {
-            var projectId = project.Id;
+            try { await _projects.SetCurrentAsync(chip.SdkProjectId); }
+            catch { /* 工程可能已移除，仍按芯片绑定的 SdkProjectId 解析 */ }
+
+            var projectId = chip.SdkProjectId;
+            var chipName = chip.ModelName;
             var summary = await Task.Run(async () => await _parser.ParseAsync(projectId));
             ParseSummaryText =
-                $"解析完成：实例 {summary.InstanceCount}，寄存器 {summary.RegisterCount}，字段 {summary.FieldCount}，宏引用 {summary.MacroReferenceCount}（已解析数值 {summary.ResolvedMacroCount}），诊断 {summary.DiagnosticCount}"
+                $"{chipName} 解析完成：实例 {summary.InstanceCount}，寄存器 {summary.RegisterCount}，字段 {summary.FieldCount}，宏引用 {summary.MacroReferenceCount}（已解析数值 {summary.ResolvedMacroCount}），诊断 {summary.DiagnosticCount}"
                 + (summary.UsedParseBridgeEvidenceOnly ? "（仅 LL 证据）" : "（设备头）");
 
-            await LoadFiltersAsync(preferAll: true);
+            await LoadFiltersAsync(preferAll: false);
             PageIndex = 1;
             await LoadPageAsync();
         }
@@ -144,6 +154,7 @@ public partial class RegisterManagementViewModel : ObservableObject
 
     partial void OnSelectedChipChanged(Chip? value)
     {
+        OnPropertyChanged(nameof(ParseRegistersButtonText));
         if (_suppressFilterReload) return;
         _ = ResetAndReloadAsync();
     }

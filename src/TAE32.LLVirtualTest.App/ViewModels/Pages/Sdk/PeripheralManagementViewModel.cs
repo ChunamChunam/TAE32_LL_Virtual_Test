@@ -10,10 +10,10 @@ public partial class PeripheralManagementViewModel : ObservableObject
     private readonly List<PeripheralRow> _all = new();
 
     public ObservableCollection<PeripheralRow> Items { get; } = new();
-    public ObservableCollection<string> StatusFilterOptions { get; } = new() { "全部状态" };
+    public ObservableCollection<string> ChipFilterOptions { get; } = new() { "全部芯片" };
 
     [ObservableProperty] private string _searchText = string.Empty;
-    [ObservableProperty] private string _selectedStatusFilter = "全部状态";
+    [ObservableProperty] private string _selectedChipFilter = "全部芯片";
 
     public PeripheralManagementViewModel(IAppDataService data) => _data = data;
 
@@ -31,45 +31,43 @@ public partial class PeripheralManagementViewModel : ObservableObject
                 ChipName = p.Chip?.ModelName ?? "—",
                 InlineFunctionCount = p.InlineFunctionCount,
                 RelatedFiles = p.RelatedFilesJson ?? "尚未解析",
-                Instances = p.InstancesJson ?? "尚未解析",
                 DetectionStatus = p.DetectionStatus ?? "—",
                 Confidence = p.Confidence ?? "—"
             });
         }
 
-        RebuildStatusFilters();
+        RebuildChipFilters();
         ApplyFilter();
     }
 
     [RelayCommand]
     private void Search() => ApplyFilter();
 
-    partial void OnSelectedStatusFilterChanged(string value) => ApplyFilter();
+    partial void OnSelectedChipFilterChanged(string value) => ApplyFilter();
 
-    private void RebuildStatusFilters()
+    private void RebuildChipFilters()
     {
-        var keep = SelectedStatusFilter;
-        StatusFilterOptions.Clear();
-        StatusFilterOptions.Add("全部状态");
-        foreach (var s in _all.Select(x => x.DetectionStatus).Where(x => !string.IsNullOrWhiteSpace(x) && x != "—").Distinct().OrderBy(x => x))
-            StatusFilterOptions.Add(s);
-        SelectedStatusFilter = StatusFilterOptions.Contains(keep) ? keep : "全部状态";
+        var keep = SelectedChipFilter;
+        ChipFilterOptions.Clear();
+        ChipFilterOptions.Add("全部芯片");
+        foreach (var c in _all.Select(x => x.ChipName).Where(x => !string.IsNullOrWhiteSpace(x) && x != "—").Distinct().OrderBy(x => x))
+            ChipFilterOptions.Add(c);
+        SelectedChipFilter = ChipFilterOptions.Contains(keep) ? keep : "全部芯片";
     }
 
     private void ApplyFilter()
     {
         Items.Clear();
         var term = string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim();
-        var status = string.IsNullOrWhiteSpace(SelectedStatusFilter) || SelectedStatusFilter == "全部状态"
+        var chip = string.IsNullOrWhiteSpace(SelectedChipFilter) || SelectedChipFilter == "全部芯片"
             ? null
-            : SelectedStatusFilter;
+            : SelectedChipFilter;
         foreach (var row in _all)
         {
-            if (status is not null && !string.Equals(row.DetectionStatus, status, StringComparison.OrdinalIgnoreCase))
+            if (chip is not null && !string.Equals(row.ChipName, chip, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (term is not null
                 && !row.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
-                && !row.ChipName.Contains(term, StringComparison.OrdinalIgnoreCase)
                 && !row.DetectionStatus.Contains(term, StringComparison.OrdinalIgnoreCase)
                 && !row.RelatedFiles.Contains(term, StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -84,7 +82,6 @@ public partial class PeripheralManagementViewModel : ObservableObject
         public string ChipName { get; set; } = "";
         public int InlineFunctionCount { get; set; }
         public string RelatedFiles { get; set; } = "";
-        public string Instances { get; set; } = "";
         public string DetectionStatus { get; set; } = "";
         public string Confidence { get; set; } = "";
     }

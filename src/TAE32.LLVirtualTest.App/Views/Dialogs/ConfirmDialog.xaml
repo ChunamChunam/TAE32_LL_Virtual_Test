@@ -8,12 +8,14 @@
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
+        FontFamily="{StaticResource AppFontFamily}"
+        FontSize="{StaticResource AppFontSize}"
         MinWidth="360"
         MaxWidth="480">
   <Border Background="{StaticResource BrushBgCard}"
           BorderBrush="{StaticResource BrushBorder}"
           BorderThickness="1"
-          CornerRadius="8"
+          CornerRadius="2"
           Padding="20,18">
     <Grid>
       <Grid.RowDefinitions>
@@ -30,8 +32,8 @@
       <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="CancelButton" Style="{StaticResource GhostButtonStyle}"
                 Content="取消" MinWidth="88" Margin="0,0,8,0" Click="CancelButton_OnClick"/>
-        <Button x:Name="ConfirmButton" Content="确定" MinWidth="88"
-                Background="#FF6B3A3A" Click="ConfirmButton_OnClick"/>
+        <Button x:Name="ConfirmButton" Style="{StaticResource DangerButtonStyle}" Content="确定" MinWidth="88"
+                Click="ConfirmButton_OnClick"/>
       </StackPanel>
     </Grid>
   </Border>

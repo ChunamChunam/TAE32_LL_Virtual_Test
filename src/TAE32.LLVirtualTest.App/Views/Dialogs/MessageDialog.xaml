@@ -8,12 +8,14 @@
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
+        FontFamily="{StaticResource AppFontFamily}"
+        FontSize="{StaticResource AppFontSize}"
         MinWidth="320"
         MaxWidth="480">
   <Border Background="{StaticResource BrushBgCard}"
           BorderBrush="{StaticResource BrushBorder}"
           BorderThickness="1"
-          CornerRadius="8"
+          CornerRadius="2"
           Padding="20,18">
     <Grid>
       <Grid.RowDefinitions>

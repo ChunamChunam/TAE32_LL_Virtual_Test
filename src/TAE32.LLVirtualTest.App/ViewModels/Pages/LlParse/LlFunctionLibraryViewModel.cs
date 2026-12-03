@@ -58,6 +58,12 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
     [ObservableProperty] private string _parseSummaryText = string.Empty;
     [ObservableProperty] private bool _isParsing;
 
+    /// <summary>深度解析按钮文案：需先选具体芯片。</summary>
+    public string DeepParseButtonText =>
+        string.IsNullOrWhiteSpace(SelectedChip) || SelectedChip == "(全部)"
+            ? "深度解析芯片"
+            : $"深度解析 {SelectedChip}";
+
     public LlFunctionLibraryViewModel(IAppDataService data, ILLFunctionParser parser, ISdkProjectService projects)
     {
         _data = data;
@@ -76,22 +82,34 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeepParse))]
     private async Task DeepParseAsync()
     {
-        var project = await _projects.GetCurrentAsync();
-        if (project is null)
+        if (string.IsNullOrWhiteSpace(SelectedChip) || SelectedChip == "(全部)")
         {
-            ParseSummaryText = "无可用 SDK 项目";
+            ParseSummaryText = "请先在筛选栏选择要深度解析的芯片（不能选「全部」）";
+            return;
+        }
+
+        var chips = await _data.GetChipsAsync();
+        var chip = chips.FirstOrDefault(c =>
+            string.Equals(c.ModelName, SelectedChip, StringComparison.OrdinalIgnoreCase));
+        if (chip is null)
+        {
+            ParseSummaryText = $"未找到芯片「{SelectedChip}」对应的 SDK 工程";
             return;
         }
 
         IsParsing = true;
         NotifyParseCommands();
-        ParseSummaryText = "深度解析全部进行中…";
+        ParseSummaryText = $"深度解析进行中：{SelectedChip}…";
         try
         {
-            var projectId = project.Id;
+            try { await _projects.SetCurrentAsync(chip.SdkProjectId); }
+            catch { /* 工程可能已移除，仍按芯片绑定的 SdkProjectId 解析 */ }
+
+            var projectId = chip.SdkProjectId;
+            var chipName = SelectedChip;
             var summary = await Task.Run(async () => await _parser.ParseAsync(projectId));
             ParseSummaryText =
-                $"全部解析完成：匹配 {summary.FunctionsMatched}/{summary.FunctionsParsed}，头文件 {summary.HeadersSucceeded}/{summary.HeadersAttempted}，诊断 {summary.DiagnosticCount}"
+                $"{chipName} 解析完成：匹配 {summary.FunctionsMatched}/{summary.FunctionsParsed}，头文件 {summary.HeadersSucceeded}/{summary.HeadersAttempted}，诊断 {summary.DiagnosticCount}"
                 + (summary.UsedParseBridge ? "（使用 Parse Bridge）" : "");
             var keepId = SelectedItem?.Function.Id;
             await LoadPageAsync(preserveSelectedId: keepId);
@@ -241,6 +259,7 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
 
     partial void OnSelectedChipChanged(string? value)
     {
+        OnPropertyChanged(nameof(DeepParseButtonText));
         if (_suppressFilterReload) return;
         _ = OnChipWorkspaceChangedAsync();
     }

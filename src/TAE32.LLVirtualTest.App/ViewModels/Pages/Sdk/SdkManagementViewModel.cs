@@ -48,6 +48,8 @@ public partial class SdkManagementViewModel : ObservableObject
     [RelayCommand]
     private void SearchProjects() => ApplyProjectFilter();
 
+    partial void OnProjectSearchTextChanged(string value) => ApplyProjectFilter();
+
     partial void OnSelectedStatusFilterChanged(string value) => ApplyProjectFilter();
 
     private void RebuildStatusFilters()

@@ -27,9 +27,11 @@ public partial class MainWindow : Window
 
     private void UpdateMaximizeGlyph()
     {
-        if (MaximizeButton is null) return;
-        MaximizeButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
-        MaximizeButton.ToolTip = WindowState == WindowState.Maximized ? "还原" : "最大化";
+        if (MaximizeGlyph is null || RestoreGlyph is null) return;
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeGlyph.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+        RestoreGlyph.Visibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+        MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)

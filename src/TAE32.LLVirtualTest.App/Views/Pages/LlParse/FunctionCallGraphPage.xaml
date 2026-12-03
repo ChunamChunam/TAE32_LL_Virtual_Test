@@ -1,6 +1,7 @@
 <UserControl x:Class="TAE32.LLVirtualTest.App.Views.Pages.FunctionCallGraphPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:helpers="clr-namespace:TAE32.LLVirtualTest.App.Helpers">
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -11,7 +12,7 @@
     <Border Grid.Row="0" Style="{StaticResource AppCardBorderStyle}" Margin="0,0,0,10">
       <StackPanel>
         <DockPanel>
-          <Button DockPanel.Dock="Right" Style="{StaticResource GhostButtonStyle}" Content="刷新"
+          <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Content="刷新"
                   Command="{Binding RefreshCommand}"/>
           <TextBlock Text="函数调用关系" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
         </DockPanel>
@@ -21,21 +22,27 @@
     </Border>
 
     <Border Grid.Row="1" Style="{StaticResource AppCardBorderStyle}" Padding="10,8" Margin="0,0,0,10">
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="2*"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-        <TextBox Grid.Column="0" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                 ToolTip="调用方 / 被调函数名；留空且选「(全部)」= 库内全部调用边（分页仅控制每页行数）"/>
-        <ComboBox Grid.Column="1" Margin="8,0,0,0" ItemsSource="{Binding PeripheralFilters}"
-                  SelectedItem="{Binding SelectedPeripheral}"/>
-        <ComboBox Grid.Column="2" Margin="8,0,0,0" ItemsSource="{Binding CalleeKindFilters}"
-                  SelectedItem="{Binding SelectedCalleeKind}"/>
-        <Button Grid.Column="3" Margin="8,0,0,0" Content="查询" Command="{Binding SearchCommand}"/>
-      </Grid>
+      <WrapPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource FilterLabelStyle}" Text="关键字"/>
+          <TextBox Style="{StaticResource FilterSearchBoxStyle}"
+                   Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                   helpers:TextBoxAssist.Placeholder="调用方 / 被调函数"
+                   ToolTip="留空且选「(全部)」= 库内全部调用边（分页仅控制每页行数）"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource FilterLabelStyle}" Text="外设"/>
+          <ComboBox Style="{StaticResource FilterComboBoxStyle}"
+                    ItemsSource="{Binding PeripheralFilters}" SelectedItem="{Binding SelectedPeripheral}"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource FilterLabelStyle}" Text="被调类型"/>
+          <ComboBox Style="{StaticResource FilterComboBoxStyle}"
+                    ItemsSource="{Binding CalleeKindFilters}" SelectedItem="{Binding SelectedCalleeKind}"/>
+        </StackPanel>
+        <Button Style="{StaticResource SecondaryButtonStyle}" Content="查询"
+                VerticalAlignment="Center" Command="{Binding SearchCommand}"/>
+      </WrapPanel>
     </Border>
 
     <Grid Grid.Row="2">
