@@ -62,7 +62,7 @@
                   Content="清空全部数据…" Command="{Binding ClearAllDataCommand}" Margin="0,0,0,16"/>
           <TextBlock Text="界面缩放" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}" Margin="0,0,0,8"/>
           <TextBlock FontSize="11" Foreground="{StaticResource BrushTextMuted}" TextWrapping="Wrap" Margin="0,0,0,6"
-                     Text="适用于高分辨率屏或最大化窗口；与系统显示缩放叠加生效。设置保存在 data/ui-scale.json。"/>
+                     Text="适用于高分辨率屏或最大化窗口；与系统显示缩放叠加生效。最小 100%，最大 150%。设置保存在 data/ui-scale.json。"/>
           <ComboBox HorizontalAlignment="Left" MinWidth="120" Margin="0,0,0,16"
                     ItemsSource="{Binding UiScalePresets}" SelectedItem="{Binding UiScale}">
             <ComboBox.ItemTemplate>

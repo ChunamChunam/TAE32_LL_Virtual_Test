@@ -124,6 +124,7 @@
         </DockPanel>
       </Border>
 
+      <!-- 不要用外层 ScrollViewer 包 * 布局：无限高度会把页面量成 0，内容全消失 -->
       <Grid Grid.Row="1" LayoutTransform="{Binding ClientScaleTransform}">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="248"/>
@@ -132,24 +133,24 @@
 
         <Border Grid.Column="0" Background="{StaticResource BrushBgPanel}"
                 BorderBrush="{StaticResource BrushBorder}" BorderThickness="0,0,1,0">
-          <DockPanel>
-            <ListBox DockPanel.Dock="Top" Margin="0,8,0,0"
-                     Style="{StaticResource NavListBoxStyle}"
-                     ItemContainerStyle="{StaticResource NavListBoxItemStyle}"
-                     ItemsSource="{Binding NavItemsView}"
-                     SelectedValue="{Binding SelectedNav, Mode=TwoWay}"
-                     SelectedValuePath="Item">
-              <ListBox.GroupStyle>
-                <GroupStyle>
-                  <GroupStyle.HeaderTemplate>
-                    <DataTemplate>
-                      <TextBlock Style="{StaticResource NavGroupHeaderStyle}" Text="{Binding Name}"/>
-                    </DataTemplate>
-                  </GroupStyle.HeaderTemplate>
-                </GroupStyle>
-              </ListBox.GroupStyle>
-            </ListBox>
-          </DockPanel>
+          <ListBox Margin="0,8,0,0"
+                   Style="{StaticResource NavListBoxStyle}"
+                   ItemContainerStyle="{StaticResource NavListBoxItemStyle}"
+                   ItemsSource="{Binding NavItemsView}"
+                   SelectedValue="{Binding SelectedNav, Mode=TwoWay}"
+                   SelectedValuePath="Item"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.GroupStyle>
+              <GroupStyle>
+                <GroupStyle.HeaderTemplate>
+                  <DataTemplate>
+                    <TextBlock Style="{StaticResource NavGroupHeaderStyle}" Text="{Binding Name}"/>
+                  </DataTemplate>
+                </GroupStyle.HeaderTemplate>
+              </GroupStyle>
+            </ListBox.GroupStyle>
+          </ListBox>
         </Border>
 
         <Grid Grid.Column="1">
@@ -165,7 +166,8 @@
           <Border Grid.Row="1" Background="{StaticResource BrushStatusBar}" BorderBrush="{StaticResource BrushBorder}"
                   BorderThickness="0,1,0,0" Padding="12,0">
             <DockPanel>
-              <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource BrushTextMuted}" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource BrushTextMuted}" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis"/>
               <TextBlock DockPanel.Dock="Right" Text=".NET 8 / WPF / MVVM / SQLite"
                          Foreground="{StaticResource BrushTextMuted}" VerticalAlignment="Center"/>
             </DockPanel>
