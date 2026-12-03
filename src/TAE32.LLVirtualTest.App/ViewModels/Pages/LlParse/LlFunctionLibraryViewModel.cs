@@ -62,7 +62,13 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
     public string DeepParseButtonText =>
         string.IsNullOrWhiteSpace(SelectedChip) || SelectedChip == "(全部)"
             ? "深度解析芯片"
-            : $"深度解析 {SelectedChip}";
+            : $"深度解析芯片 {SelectedChip}";
+
+    /// <summary>按筛选栏所选外设深度解析（需同时选具体芯片）。</summary>
+    public string DeepParsePeripheralButtonText =>
+        string.IsNullOrWhiteSpace(SelectedPeripheral) || SelectedPeripheral == "(全部)"
+            ? "深度解析外设"
+            : $"深度解析 {SelectedPeripheral}";
 
     public LlFunctionLibraryViewModel(IAppDataService data, ILLFunctionParser parser, ISdkProjectService projects)
     {
@@ -88,9 +94,7 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
             return;
         }
 
-        var chips = await _data.GetChipsAsync();
-        var chip = chips.FirstOrDefault(c =>
-            string.Equals(c.ModelName, SelectedChip, StringComparison.OrdinalIgnoreCase));
+        var chip = await ResolveSelectedChipAsync();
         if (chip is null)
         {
             ParseSummaryText = $"未找到芯片「{SelectedChip}」对应的 SDK 工程";
@@ -99,7 +103,7 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
 
         IsParsing = true;
         NotifyParseCommands();
-        ParseSummaryText = $"深度解析进行中：{SelectedChip}…";
+        ParseSummaryText = $"深度解析进行中：{SelectedChip}（全芯片）…";
         try
         {
             try { await _projects.SetCurrentAsync(chip.SdkProjectId); }
@@ -125,6 +129,79 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
             IsParsing = false;
             NotifyParseCommands();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeepParsePeripheral))]
+    private async Task DeepParsePeripheralAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedChip) || SelectedChip == "(全部)")
+        {
+            ParseSummaryText = "请先选择具体芯片，再深度解析外设";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(SelectedPeripheral) || SelectedPeripheral == "(全部)")
+        {
+            ParseSummaryText = "请先在筛选栏选择要深度解析的外设（不能选「全部」）";
+            return;
+        }
+
+        var chip = await ResolveSelectedChipAsync();
+        if (chip is null)
+        {
+            ParseSummaryText = $"未找到芯片「{SelectedChip}」对应的 SDK 工程";
+            return;
+        }
+
+        var peri = SelectedPeripheral.Trim();
+        IsParsing = true;
+        NotifyParseCommands();
+        ParseSummaryText = $"深度解析进行中：{SelectedChip} / {peri}…";
+        try
+        {
+            try { await _projects.SetCurrentAsync(chip.SdkProjectId); }
+            catch { /* 工程可能已移除 */ }
+
+            var projectId = chip.SdkProjectId;
+            var summary = await Task.Run(async () =>
+                    await _parser.ParsePeripheralAsync(projectId, peri).ConfigureAwait(false))
+                .ConfigureAwait(true);
+
+            if (summary.FunctionsMatched == 0 && !string.IsNullOrWhiteSpace(summary.Message)
+                && summary.HeadersAttempted == 0)
+            {
+                ParseSummaryText = summary.Message;
+            }
+            else
+            {
+                ParseSummaryText =
+                    $"{SelectedChip} / {peri} 解析完成：匹配 {summary.FunctionsMatched}/{summary.FunctionsParsed}，头文件 {summary.HeadersSucceeded}/{summary.HeadersAttempted}，诊断 {summary.DiagnosticCount}"
+                    + (summary.UsedParseBridge ? "（使用 Parse Bridge）" : "");
+            }
+
+            var keepId = SelectedItem?.Function.Id;
+            await LoadPageAsync(preserveSelectedId: keepId);
+            if (SelectedItem is not null)
+                await LoadDetailAsync(SelectedItem.Function.Id);
+        }
+        catch (Exception ex)
+        {
+            ParseSummaryText = $"外设解析失败：{ex.Message}";
+        }
+        finally
+        {
+            IsParsing = false;
+            NotifyParseCommands();
+        }
+    }
+
+    private async Task<Chip?> ResolveSelectedChipAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedChip) || SelectedChip == "(全部)")
+            return null;
+        var chips = await _data.GetChipsAsync();
+        return chips.FirstOrDefault(c =>
+            string.Equals(c.ModelName, SelectedChip, StringComparison.OrdinalIgnoreCase));
     }
 
     [RelayCommand(CanExecute = nameof(CanDeepParseSelected))]
@@ -178,11 +255,16 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
     }
 
     private bool CanDeepParse() => !IsParsing;
+    private bool CanDeepParsePeripheral() =>
+        !IsParsing
+        && !string.IsNullOrWhiteSpace(SelectedChip) && SelectedChip != "(全部)"
+        && !string.IsNullOrWhiteSpace(SelectedPeripheral) && SelectedPeripheral != "(全部)";
     private bool CanDeepParseSelected() => !IsParsing && (_checkedIds.Count > 0 || SelectedItem is not null);
 
     private void NotifyParseCommands()
     {
         DeepParseCommand.NotifyCanExecuteChanged();
+        DeepParsePeripheralCommand.NotifyCanExecuteChanged();
         DeepParseSelectedCommand.NotifyCanExecuteChanged();
     }
 
@@ -253,6 +335,8 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
 
     partial void OnSelectedPeripheralChanged(string? value)
     {
+        OnPropertyChanged(nameof(DeepParsePeripheralButtonText));
+        DeepParsePeripheralCommand.NotifyCanExecuteChanged();
         if (_suppressFilterReload) return;
         _ = ResetAndReloadAsync();
     }
@@ -260,6 +344,9 @@ public partial class LlFunctionLibraryViewModel : ObservableObject
     partial void OnSelectedChipChanged(string? value)
     {
         OnPropertyChanged(nameof(DeepParseButtonText));
+        OnPropertyChanged(nameof(DeepParsePeripheralButtonText));
+        DeepParseCommand.NotifyCanExecuteChanged();
+        DeepParsePeripheralCommand.NotifyCanExecuteChanged();
         if (_suppressFilterReload) return;
         _ = OnChipWorkspaceChangedAsync();
     }

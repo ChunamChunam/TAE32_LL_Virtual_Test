@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using TAE32.LLVirtualTest.App.Services;
+using TAE32.LLVirtualTest.App.Views.Dialogs;
 using TAE32.LLVirtualTest.Core.Entities;
 
 namespace TAE32.LLVirtualTest.App.ViewModels.Pages;
@@ -25,6 +26,7 @@ public partial class SdkManagementViewModel : ObservableObject
     [ObservableProperty] private string _scanResultsPath = AppPaths.DefaultScanResults;
     [ObservableProperty] private string _statusMessage = string.Empty;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _busyOverlayText = string.Empty;
     [ObservableProperty] private string _projectSearchText = string.Empty;
     [ObservableProperty] private string _selectedStatusFilter = "全部状态";
 
@@ -133,6 +135,7 @@ public partial class SdkManagementViewModel : ObservableObject
 
     /// <summary>
     /// Core workflow: select SDK → scan sources → write JSON → import into DB.
+    /// All heavy work stays off the UI thread so tab switches remain responsive.
     /// </summary>
     [RelayCommand]
     public async Task ScanAndImportAsync()
@@ -147,13 +150,19 @@ public partial class SdkManagementViewModel : ObservableObject
             }
 
             Directory.CreateDirectory(ScanResultsPath);
+            var sdkRoot = SdkRootPath;
+            var scanOut = ScanResultsPath;
+            var preferredName = string.IsNullOrWhiteSpace(NewName) ? null : NewName.Trim();
+            var selectedId = SelectedProject?.Id;
+            var selectedRoot = SelectedProject?.SdkRootPath;
+
+            BusyOverlayText = "正在扫描 SDK 并生成 JSON…\n可切换其它页面，完成后请回到本页查看结果。";
             StatusMessage = "正在扫描 SDK 并生成 JSON…";
             await Task.Yield();
 
-            var sdkRoot = SdkRootPath;
-            var scanOut = ScanResultsPath;
-            // File walk + JSON write is CPU/IO heavy — keep off UI thread.
-            var scanResult = await Task.Run(() => _scan.ScanAsync(sdkRoot, scanOut))
+            // File walk + regex + JSON write is CPU/IO heavy — keep entirely off UI thread.
+            var scanResult = await Task.Run(async () =>
+                    await _scan.ScanAsync(sdkRoot, scanOut).ConfigureAwait(false))
                 .ConfigureAwait(true);
             if (!scanResult.Success)
             {
@@ -161,44 +170,54 @@ public partial class SdkManagementViewModel : ObservableObject
                 return;
             }
 
+            BusyOverlayText = "扫描完成，正在写入数据库…\n切换页面时不会重复加载，以免与导入抢 SQLite 锁。";
             StatusMessage = $"{scanResult.Message} 正在写入数据库…";
             await Task.Yield();
 
-            // Ensure project exists / update paths
-            SdkProject project;
-            if (SelectedProject is not null
-                && string.Equals(SelectedProject.SdkRootPath, Path.GetFullPath(scanResult.SdkRootPath), StringComparison.OrdinalIgnoreCase))
+            // Project upsert + import also touch SQLite — keep off UI to avoid tab-switch freezes.
+            var finished = await Task.Run(async () =>
             {
-                await _projects.UpdatePathsAsync(SelectedProject.Id, scanResult.SdkRootPath, scanResult.OutputDirectory);
-                project = (await _projects.GetByIdAsync(SelectedProject.Id))!;
-            }
-            else
-            {
-                var existing = (await _projects.GetAllAsync())
-                    .FirstOrDefault(p => string.Equals(p.SdkRootPath, Path.GetFullPath(scanResult.SdkRootPath), StringComparison.OrdinalIgnoreCase));
-                if (existing is not null)
+                SdkProject project;
+                var fullRoot = Path.GetFullPath(scanResult.SdkRootPath);
+                if (selectedId is Guid sid
+                    && selectedRoot is not null
+                    && string.Equals(selectedRoot, fullRoot, StringComparison.OrdinalIgnoreCase))
                 {
-                    await _projects.UpdatePathsAsync(existing.Id, scanResult.SdkRootPath, scanResult.OutputDirectory);
-                    project = (await _projects.GetByIdAsync(existing.Id))!;
+                    await _projects.UpdatePathsAsync(sid, scanResult.SdkRootPath, scanResult.OutputDirectory)
+                        .ConfigureAwait(false);
+                    project = (await _projects.GetByIdAsync(sid).ConfigureAwait(false))!;
                 }
                 else
                 {
-                    project = await _projects.AddAsync(
-                        string.IsNullOrWhiteSpace(NewName) ? Path.GetFileName(scanResult.SdkRootPath) : NewName,
-                        scanResult.SdkRootPath,
-                        scanResult.OutputDirectory);
+                    var existing = (await _projects.GetAllAsync().ConfigureAwait(false))
+                        .FirstOrDefault(p => string.Equals(
+                            p.SdkRootPath, fullRoot, StringComparison.OrdinalIgnoreCase));
+                    if (existing is not null)
+                    {
+                        await _projects.UpdatePathsAsync(
+                                existing.Id, scanResult.SdkRootPath, scanResult.OutputDirectory)
+                            .ConfigureAwait(false);
+                        project = (await _projects.GetByIdAsync(existing.Id).ConfigureAwait(false))!;
+                    }
+                    else
+                    {
+                        project = await _projects.AddAsync(
+                            preferredName ?? Path.GetFileName(scanResult.SdkRootPath),
+                            scanResult.SdkRootPath,
+                            scanResult.OutputDirectory).ConfigureAwait(false);
+                    }
                 }
-            }
 
-            var projectId = project.Id;
-            var importResult = await Task.Run(() => _import.ImportAsync(projectId))
-                .ConfigureAwait(true);
-            StatusMessage = importResult.Success
-                ? $"扫描+导入完成：芯片 {importResult.ChipCount}，外设 {importResult.PeripheralCount}，函数 {importResult.FunctionCount}。JSON：{scanResult.OutputDirectory}"
-                : $"扫描成功，但导入失败：{importResult.Message}";
+                var importResult = await _import.ImportAsync(project.Id).ConfigureAwait(false);
+                return (ProjectId: project.Id, Import: importResult);
+            }).ConfigureAwait(true);
+
+            StatusMessage = finished.Import.Success
+                ? $"扫描+导入完成：芯片 {finished.Import.ChipCount}，外设 {finished.Import.PeripheralCount}，函数 {finished.Import.FunctionCount}。JSON：{scanResult.OutputDirectory}"
+                : $"扫描成功，但导入失败：{finished.Import.Message}";
 
             await RefreshAsync();
-            SelectedProject = Projects.FirstOrDefault(x => x.Id == project.Id);
+            SelectedProject = Projects.FirstOrDefault(x => x.Id == finished.ProjectId);
             SdkRootPath = scanResult.SdkRootPath;
             ScanResultsPath = scanResult.OutputDirectory;
         }
@@ -206,7 +225,11 @@ public partial class SdkManagementViewModel : ObservableObject
         {
             StatusMessage = $"扫描/导入异常：{ex.Message}";
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            IsBusy = false;
+            BusyOverlayText = string.Empty;
+        }
     }
 
     [RelayCommand]
@@ -220,19 +243,43 @@ public partial class SdkManagementViewModel : ObservableObject
     public async Task RemoveAsync()
     {
         if (SelectedProject is null) return;
+        var name = SelectedProject.Name;
+        var id = SelectedProject.Id;
+        if (!ConfirmDialog.Show(
+                "移除 SDK 项目",
+                $"确定移除「{name}」及其数据库中的芯片/外设/LL/寄存器/测试数据吗？\n\n磁盘上的原始 SDK 文件不会删除；关联数据量较大时可能需要数十秒。",
+                confirmLabel: "移除",
+                cancelLabel: "取消",
+                dangerConfirm: true))
+        {
+            return;
+        }
+
         try
         {
             IsBusy = true;
-            var name = SelectedProject.Name;
-            await _projects.RemoveAsync(SelectedProject.Id);
+            BusyOverlayText = $"正在移除「{name}」及相关数据库记录…\n请稍候，界面不会卡死。";
+            StatusMessage = "正在后台删除关联数据…";
+            await Task.Yield();
+
+            // Cascade delete can touch thousands of rows — keep SQLite work off the UI thread.
+            // Unwrap the inner Task so we wait for ExecuteDelete to finish (not just start).
+            await Task.Run(async () => await _projects.RemoveAsync(id).ConfigureAwait(false))
+                .ConfigureAwait(true);
+
             StatusMessage = $"已移除项目元数据：{name}。原始 SDK 文件仍保留在磁盘。";
+            SelectedProject = null;
             await RefreshAsync();
         }
         catch (Exception ex)
         {
             StatusMessage = $"移除失败：{ex.Message}";
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            IsBusy = false;
+            BusyOverlayText = string.Empty;
+        }
     }
 
     [RelayCommand]
@@ -253,10 +300,12 @@ public partial class SdkManagementViewModel : ObservableObject
                 return;
             }
 
+            BusyOverlayText = "正在导入已有扫描 JSON…\n可切换其它页面；导入期间其它页暂缓刷新。";
             StatusMessage = "正在导入已有扫描 JSON…";
             await Task.Yield();
             var projectId = SelectedProject.Id;
-            var result = await Task.Run(() => _import.ImportAsync(projectId))
+            var result = await Task.Run(async () =>
+                    await _import.ImportAsync(projectId).ConfigureAwait(false))
                 .ConfigureAwait(true);
             StatusMessage = result.Success
                 ? $"{result.Message} 新增 {result.InsertedCount}，更新 {result.UpdatedCount}。"
@@ -267,7 +316,11 @@ public partial class SdkManagementViewModel : ObservableObject
         {
             StatusMessage = $"导入异常：{ex.Message}";
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            IsBusy = false;
+            BusyOverlayText = string.Empty;
+        }
     }
 
     [RelayCommand]

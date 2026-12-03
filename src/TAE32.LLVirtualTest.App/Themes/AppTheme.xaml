@@ -442,6 +442,56 @@
     <Setter Property="ColumnWidth" Value="SizeToHeader"/>
     <Setter Property="MinColumnWidth" Value="48"/>
     <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+    <Setter Property="ClipToBounds" Value="True"/>
+    <!-- All tables: overflow shows … ; column grippers come from DataGridColumnHeader style -->
+    <Setter Property="helpers:DataGridAssist.EnableEllipsis" Value="True"/>
+    <Style.Resources>
+      <!-- Default cell text: ellipsis when column is narrower than content -->
+      <Style TargetType="TextBlock">
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="TextWrapping" Value="NoWrap"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
+      </Style>
+    </Style.Resources>
+  </Style>
+
+  <!-- Invisible hit-area only (left gripper); avoid double lines between columns -->
+  <Style x:Key="DataGridColumnHeaderGripperLeftStyle" TargetType="Thumb">
+    <Setter Property="Width" Value="8"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Cursor" Value="SizeWE"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="Transparent"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Single separator + drag hit-area on the right edge of each header -->
+  <Style x:Key="DataGridColumnHeaderGripperRightStyle" TargetType="Thumb">
+    <Setter Property="Width" Value="8"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Cursor" Value="SizeWE"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="Transparent">
+            <Border x:Name="Line" Width="1" HorizontalAlignment="Center"
+                    Background="{StaticResource BrushBorder}" Opacity="0.7"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Line" Property="Background" Value="{StaticResource BrushAccent}"/>
+              <Setter TargetName="Line" Property="Opacity" Value="1"/>
+              <Setter TargetName="Line" Property="Width" Value="2"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <Style TargetType="DataGridColumnHeader">
@@ -454,6 +504,41 @@
     <Setter Property="BorderThickness" Value="0,0,0,1"/>
     <Setter Property="HorizontalContentAlignment" Value="Left"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="DataGridColumnHeader">
+          <Grid Background="{TemplateBinding Background}">
+            <Border Padding="{TemplateBinding Padding}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                RecognizesAccessKey="True"
+                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+            </Border>
+            <!-- PART_* required by DataGrid; only right edge draws one line -->
+            <Thumb x:Name="PART_LeftHeaderGripper"
+                   HorizontalAlignment="Left"
+                   Style="{StaticResource DataGridColumnHeaderGripperLeftStyle}"/>
+            <Thumb x:Name="PART_RightHeaderGripper"
+                   HorizontalAlignment="Right"
+                   Style="{StaticResource DataGridColumnHeaderGripperRightStyle}"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Background" Value="{StaticResource BrushHover}"/>
+            </Trigger>
+            <Trigger Property="SortDirection" Value="Ascending">
+              <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
+            </Trigger>
+            <Trigger Property="SortDirection" Value="Descending">
+              <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <Style TargetType="DataGridCell">
@@ -461,11 +546,14 @@
     <Setter Property="Foreground" Value="{StaticResource BrushTextPrimary}"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Padding" Value="6,4"/>
+    <Setter Property="ClipToBounds" Value="True"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="DataGridCell">
-          <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-            <ContentPresenter VerticalAlignment="Center"/>
+          <Border Background="{TemplateBinding Background}"
+                  Padding="{TemplateBinding Padding}"
+                  ClipToBounds="True">
+            <ContentPresenter VerticalAlignment="Center" ClipToBounds="True"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsSelected" Value="True">
@@ -818,6 +906,24 @@
 
   <Style x:Key="ModalOverlayStyle" TargetType="Border">
     <Setter Property="Background" Value="{StaticResource BrushOverlay}"/>
+  </Style>
+
+  <!-- Light card on dark scrim so busy hints stay readable -->
+  <Style x:Key="ModalBusyCardStyle" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource BrushBgCard}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource BrushBorder}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="28,24"/>
+    <Setter Property="HorizontalAlignment" Value="Center"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="MaxWidth" Value="520"/>
+    <Setter Property="MinWidth" Value="300"/>
+    <Setter Property="Effect">
+      <Setter.Value>
+        <DropShadowEffect BlurRadius="24" ShadowDepth="2" Opacity="0.28" Color="#FF0F1724"/>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <Style x:Key="StepIndexStyle" TargetType="Border">
@@ -1209,6 +1315,7 @@
 
   <Style x:Key="DataGridEllipsisTextStyle" TargetType="TextBlock">
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="TextWrapping" Value="NoWrap"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
   </Style>

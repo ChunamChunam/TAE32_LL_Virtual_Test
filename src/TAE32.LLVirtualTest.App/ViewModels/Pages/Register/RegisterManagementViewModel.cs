@@ -67,8 +67,8 @@ public partial class RegisterManagementViewModel : ObservableObject
     {
         if (SelectedChip is null || SelectedChip.Id == Guid.Empty)
         {
+            // ParseSummaryText = progress/result line; EmptyHint = empty-grid guidance — do not mirror both.
             ParseSummaryText = "请先在筛选栏选择要解析的芯片（不能选「全部」）";
-            EmptyHint = ParseSummaryText;
             return;
         }
 
@@ -76,7 +76,6 @@ public partial class RegisterManagementViewModel : ObservableObject
         IsParsing = true;
         ParseRegistersCommand.NotifyCanExecuteChanged();
         ParseSummaryText = $"寄存器解析进行中：{chip.ModelName}…";
-        EmptyHint = ParseSummaryText;
         try
         {
             try { await _projects.SetCurrentAsync(chip.SdkProjectId); }
@@ -96,7 +95,6 @@ public partial class RegisterManagementViewModel : ObservableObject
         catch (Exception ex)
         {
             ParseSummaryText = $"解析失败：{ex.Message}";
-            EmptyHint = ParseSummaryText;
         }
         finally
         {

@@ -26,7 +26,7 @@ public partial class PeripheralManagementViewModel : ObservableObject
         {
             _all.Add(new PeripheralRow
             {
-                SerialNumber = p.SerialNumber?.ToString() ?? "—",
+                SerialNumber = p.SerialNumber,
                 Name = p.Name,
                 ChipName = p.Chip?.ModelName ?? "—",
                 InlineFunctionCount = p.InlineFunctionCount,
@@ -62,22 +62,28 @@ public partial class PeripheralManagementViewModel : ObservableObject
         var chip = string.IsNullOrWhiteSpace(SelectedChipFilter) || SelectedChipFilter == "全部芯片"
             ? null
             : SelectedChipFilter;
-        foreach (var row in _all)
+        IEnumerable<PeripheralRow> q = _all;
+        if (chip is not null)
+            q = q.Where(row => string.Equals(row.ChipName, chip, StringComparison.OrdinalIgnoreCase));
+        if (term is not null)
         {
-            if (chip is not null && !string.Equals(row.ChipName, chip, StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (term is not null
-                && !row.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
-                && !row.DetectionStatus.Contains(term, StringComparison.OrdinalIgnoreCase)
-                && !row.RelatedFiles.Contains(term, StringComparison.OrdinalIgnoreCase))
-                continue;
-            Items.Add(row);
+            q = q.Where(row =>
+                row.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.DetectionStatus.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.RelatedFiles.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
+
+        // Numeric serial order (string "10" before "2" was the previous bug).
+        foreach (var row in q
+                     .OrderBy(r => r.SerialNumber ?? int.MaxValue)
+                     .ThenBy(r => r.ChipName, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+            Items.Add(row);
     }
 
     public sealed class PeripheralRow
     {
-        public string SerialNumber { get; set; } = "";
+        public int? SerialNumber { get; set; }
         public string Name { get; set; } = "";
         public string ChipName { get; set; } = "";
         public int InlineFunctionCount { get; set; }

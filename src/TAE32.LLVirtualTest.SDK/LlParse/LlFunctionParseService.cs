@@ -23,7 +23,31 @@ public sealed class LlFunctionParseService : ILLFunctionParser
         _staticAnalysis = staticAnalysis;
     }
 
-    public async Task<LlParseSummary> ParseAsync(Guid sdkProjectId, CancellationToken cancellationToken = default)
+    public Task<LlParseSummary> ParseAsync(Guid sdkProjectId, CancellationToken cancellationToken = default)
+        => ParseCoreAsync(sdkProjectId, peripheralName: null, cancellationToken);
+
+    public Task<LlParseSummary> ParsePeripheralAsync(
+        Guid sdkProjectId,
+        string peripheralName,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(peripheralName)
+            || string.Equals(peripheralName.Trim(), "(全部)", StringComparison.Ordinal))
+        {
+            return Task.FromResult(new LlParseSummary
+            {
+                SdkProjectId = sdkProjectId,
+                Message = "请指定具体外设名称（不能为「全部」）"
+            });
+        }
+
+        return ParseCoreAsync(sdkProjectId, peripheralName.Trim(), cancellationToken);
+    }
+
+    private async Task<LlParseSummary> ParseCoreAsync(
+        Guid sdkProjectId,
+        string? peripheralName,
+        CancellationToken cancellationToken)
     {
         string sdkRootPath;
         await using (var db = await _dbFactory.CreateDbContextAsync(cancellationToken))
@@ -54,15 +78,54 @@ public sealed class LlFunctionParseService : ILLFunctionParser
 
         // Lightweight match index — no change tracking.
         List<FunctionMatchRow> matchRows;
+        List<Guid> scopedFunctionIds;
         await using (var db = await _dbFactory.CreateDbContextAsync(cancellationToken))
         {
-            matchRows = await db.LlFunctions.AsNoTracking()
-                .Where(x => x.SdkProjectId == sdkProjectId)
+            var query = db.LlFunctions.AsNoTracking().Where(x => x.SdkProjectId == sdkProjectId);
+            if (!string.IsNullOrWhiteSpace(peripheralName))
+            {
+                var peri = peripheralName.Trim();
+                query = query.Where(x => x.PeripheralName != null
+                    && x.PeripheralName.ToLower() == peri.ToLower());
+            }
+
+            matchRows = await query
                 .Select(x => new FunctionMatchRow(x.Id, x.NaturalKey, x.FunctionName, x.FilePath, x.StartLine, x.Form))
                 .ToListAsync(cancellationToken);
+            scopedFunctionIds = matchRows.Select(x => x.Id).ToList();
+        }
+
+        if (!string.IsNullOrWhiteSpace(peripheralName) && matchRows.Count == 0)
+        {
+            return new LlParseSummary
+            {
+                SdkProjectId = sdkProjectId,
+                Message = $"外设「{peripheralName}」在库中无 LL 函数，无法深度解析"
+            };
         }
 
         var headers = SdkSeriesLayout.EnumerateLlModuleHeaders(env.LlRoot, env.FamilyId).ToList();
+        if (!string.IsNullOrWhiteSpace(peripheralName))
+        {
+            // Only parse headers that own functions of this peripheral.
+            var neededFiles = new HashSet<string>(
+                matchRows
+                    .Select(r => Path.GetFileName((r.FilePath ?? string.Empty).Replace('/', Path.DirectorySeparatorChar)))
+                    .Where(n => !string.IsNullOrWhiteSpace(n)),
+                StringComparer.OrdinalIgnoreCase);
+            headers = headers
+                .Where(h => neededFiles.Contains(Path.GetFileName(h)))
+                .ToList();
+
+            if (headers.Count == 0)
+            {
+                return new LlParseSummary
+                {
+                    SdkProjectId = sdkProjectId,
+                    Message = $"外设「{peripheralName}」有 {matchRows.Count} 个函数，但未在 LL 目录找到对应头文件"
+                };
+            }
+        }
 
         var clangArgs = env.BuildClangArgs();
         var parsed = 0;
@@ -70,6 +133,9 @@ public sealed class LlFunctionParseService : ILLFunctionParser
         var unmatched = 0;
         var headersOk = 0;
         var matchedResults = new List<(Guid FunctionId, LlAstFunctionResult Ast)>();
+        var scopedSet = string.IsNullOrWhiteSpace(peripheralName)
+            ? null
+            : new HashSet<Guid>(scopedFunctionIds);
 
         using var session = new ClangAstSession();
         var wrapperDir = Path.Combine(bridgeRoot, "wrappers");
@@ -136,6 +202,9 @@ public sealed class LlFunctionParseService : ILLFunctionParser
                         continue;
                     }
 
+                    if (scopedSet is not null && !scopedSet.Contains(functionId))
+                        continue;
+
                     matched++;
                     matchedResults.Add((functionId, ast));
                 }
@@ -155,13 +224,16 @@ public sealed class LlFunctionParseService : ILLFunctionParser
             }
         }
 
+        // Peripheral scope: only clear/replace that module's rows; full chip parse clears all.
+        IReadOnlyList<Guid>? clearIds = string.IsNullOrWhiteSpace(peripheralName) ? null : scopedFunctionIds;
         await PersistResultsAsync(
             sdkProjectId, matchedResults, diagnostics, env.ClangVersion,
-            clearFunctionIds: null, cancellationToken);
+            clearFunctionIds: clearIds, cancellationToken);
 
         var sa = await RunStaticAnalysisAfterParseAsync(
             sdkProjectId, matchedResults.Select(x => x.FunctionId).Distinct().ToList(), cancellationToken);
 
+        var scopeLabel = string.IsNullOrWhiteSpace(peripheralName) ? "全芯片" : $"外设 {peripheralName}";
         return new LlParseSummary
         {
             SdkProjectId = sdkProjectId,
@@ -174,8 +246,8 @@ public sealed class LlFunctionParseService : ILLFunctionParser
             UsedParseBridge = env.RequiresParseBridge,
             ClangVersion = env.ClangVersion,
             Message = matched > 0
-                ? $"Parse completed；{sa}"
-                : "Parse completed with no DB matches"
+                ? $"{scopeLabel} 解析完成；{sa}"
+                : $"{scopeLabel} 解析完成，但无 DB 匹配"
         };
     }
 

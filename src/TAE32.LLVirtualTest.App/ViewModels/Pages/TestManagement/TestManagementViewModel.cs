@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TAE32.LLVirtualTest.App.Views.Dialogs;
 using TAE32.LLVirtualTest.Core.Entities;
+using TAE32.LLVirtualTest.Core.LlParse;
 using TAE32.LLVirtualTest.Infrastructure.Sdk;
 using TAE32.LLVirtualTest.Infrastructure.AppShell;
 
@@ -128,6 +129,16 @@ public partial class TestManagementViewModel : ObservableObject
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _busyOverlayText = string.Empty;
     [ObservableProperty] private string _selectedReportFormat = "Html";
+
+    /// <summary>「生成并按计划执行」前置检查项（缺什么在这里列清）。</summary>
+    public ObservableCollection<PlanReadinessItem> PlanReadinessItems { get; } = new();
+    [ObservableProperty] private string _planUsageHint =
+        "用法：选芯片与外设范围 → 可先「保存计划」→ 再点「生成并按计划执行」（会按外设生成用例并批量跑）。下方会实时提示还缺什么。";
+    [ObservableProperty] private string _planReadinessSummary = "正在检查前置条件…";
+    [ObservableProperty] private bool _hasPlanBlockingGaps;
+    [ObservableProperty] private bool _hasPlanWarningGaps;
+    [ObservableProperty] private bool _showPlanReadinessPanel = true;
+
     public ObservableCollection<TestBatchRun> ExportBatchRows { get; } = new();
     [ObservableProperty] private ICollectionView? _exportBatchTableView;
     public ObservableCollection<string> ExportRunScopeOptions { get; } = new()
@@ -176,9 +187,12 @@ public partial class TestManagementViewModel : ObservableObject
 
     public bool CanExecuteWhileIdle => !IsBusy;
 
+    /// <summary>生成并按计划执行：空闲且无阻塞性前置缺口。</summary>
+    public bool CanRunPlan => !IsBusy && !HasPlanBlockingGaps;
+
     partial void OnIsBusyChanged(bool value)
     {
-        RunPlanCommand.NotifyCanExecuteChanged();
+        NotifyRunRelatedCommandsCanExecuteChanged();
         RunSuiteCommand.NotifyCanExecuteChanged();
         RunPeripheralCommand.NotifyCanExecuteChanged();
         SavePlanCommand.NotifyCanExecuteChanged();
@@ -186,6 +200,11 @@ public partial class TestManagementViewModel : ObservableObject
         ExportSelectedBatchReportCommand.NotifyCanExecuteChanged();
         RefreshCommand.NotifyCanExecuteChanged();
     }
+
+    partial void OnHasPlanBlockingGapsChanged(bool value) => NotifyRunRelatedCommandsCanExecuteChanged();
+
+    private void NotifyRunRelatedCommandsCanExecuteChanged() =>
+        RunPlanCommand.NotifyCanExecuteChanged();
 
     public TestManagementViewModel(
         ITestPlanStore plans,
@@ -223,6 +242,7 @@ public partial class TestManagementViewModel : ObservableObject
             _chipIdsByModel.Clear();
             _chipSdkProjectByModel.Clear();
             SelectedCaseIds.Clear();
+            await RefreshPlanReadinessAsync();
             await ReloadPlansAsync();
             await ReloadSuitesAsync();
             await ReloadCasesAsync();
@@ -236,11 +256,14 @@ public partial class TestManagementViewModel : ObservableObject
 
         await ReloadChipOptionsAsync(project.Id);
         await ReloadPeripheralFiltersForPlanChipAsync();
+        await RefreshPlanReadinessAsync();
 
         // Only load the active tab (+ shared plan list used by suite/run actions).
         await ReloadPlansAsync();
         await ReloadSectionAsync(SelectedSection);
-        StatusText = "测试管理已刷新（虚拟 MCU 数据）";
+        StatusText = HasPlanBlockingGaps
+            ? "测试管理已刷新；「生成并按计划执行」前请先处理下方缺少的前置项"
+            : "测试管理已刷新（虚拟 MCU 数据）";
     }
 
     private async Task ReloadChipOptionsAsync(Guid activeProjectId)
@@ -343,7 +366,19 @@ public partial class TestManagementViewModel : ObservableObject
     partial void OnPlanChipChanged(string value)
     {
         if (_suppressPlanChipPeripheralReload) return;
-        _ = ReloadPeripheralFiltersForPlanChipAsync();
+        _ = ReloadPeripheralFiltersThenReadinessAsync();
+    }
+
+    partial void OnPlanPeripheralChanged(string value)
+    {
+        if (_suppressPlanChipPeripheralReload) return;
+        _ = RefreshPlanReadinessAsync();
+    }
+
+    private async Task ReloadPeripheralFiltersThenReadinessAsync()
+    {
+        await ReloadPeripheralFiltersForPlanChipAsync();
+        await RefreshPlanReadinessAsync();
     }
 
     partial void OnSelectedSectionChanged(string value) => _ = ReloadSectionAsync(value);
@@ -694,10 +729,46 @@ public partial class TestManagementViewModel : ObservableObject
         });
     }
 
-    [RelayCommand(CanExecute = nameof(CanExecuteWhileIdle))]
+    [RelayCommand(CanExecute = nameof(CanRunPlan))]
     private async Task RunPlanAsync()
     {
         if (ActiveProjectId is not Guid pid) return;
+
+        // Re-check immediately before generate — panel may be stale after navigating away.
+        await RefreshPlanReadinessAsync();
+        if (HasPlanBlockingGaps)
+        {
+            var missing = PlanReadinessItems
+                .Where(x => !x.IsOk && x.IsBlocking)
+                .Select(x => $"· {x.Title}：{x.Detail}\n  → {x.Hint}")
+                .ToList();
+            var msg =
+                "前置检查未通过，已拦截「生成并按计划执行」。\n\n" +
+                string.Join("\n", missing) +
+                "\n\n请先补齐缺少项后再试。";
+            StatusText = "已拦截：请先处理前置检查中的「缺少」项（如寄存器映射）";
+            MessageDialog.Show("无法生成/执行", msg);
+            return;
+        }
+
+        if (HasPlanWarningGaps)
+        {
+            var warns = PlanReadinessItems
+                .Where(x => !x.IsOk && !x.IsBlocking)
+                .Select(x => $"· {x.Title}：{x.Detail}")
+                .ToList();
+            if (!ConfirmDialog.Show(
+                    "前置检查有建议项",
+                    "下列项未就绪，仍可继续，但生成质量可能很差：\n\n" +
+                    string.Join("\n", warns) +
+                    "\n\n是否仍要生成并执行？",
+                    confirmLabel: "仍要继续",
+                    cancelLabel: "先去处理"))
+            {
+                StatusText = "已取消：请先处理前置检查中的建议项";
+                return;
+            }
+        }
 
         // Always persist a plan before generate/execute (auto-name when blank).
         EnsurePlanNameForRun();
@@ -1271,7 +1342,7 @@ public partial class TestManagementViewModel : ObservableObject
         }
 
         PlanTestType = value.TestType ?? "VirtualMcu";
-        _ = ReloadPeripheralFiltersForPlanChipAsync();
+        _ = ReloadPeripheralFiltersThenReadinessAsync();
         _ = ReloadSuitesAsync();
     }
 
@@ -1795,6 +1866,205 @@ public partial class TestManagementViewModel : ObservableObject
         FailurePageIndex = 1;
         _ = ReloadFailuresAsync();
     }
+
+    [RelayCommand]
+    private Task CheckPlanReadinessAsync() => RefreshPlanReadinessAsync();
+
+    /// <summary>
+    /// 按当前芯片/外设范围刷新「生成并按计划执行」前置清单，把缺少项直接列在测试计划页。
+    /// </summary>
+    private async Task RefreshPlanReadinessAsync()
+    {
+        PlanReadinessItems.Clear();
+        var periFilter = NormalizePeripheralFilter(PlanPeripheral);
+        var periScope = IsAllPeripherals(periFilter) ? null : periFilter;
+        var periLabel = IsAllPeripherals(periFilter) ? "全部外设" : periFilter!;
+        var chipLabel = string.IsNullOrWhiteSpace(PlanChip) ? "（未选）" : PlanChip.Trim();
+
+        if (ActiveProjectId is not Guid pid)
+        {
+            PlanReadinessItems.Add(new PlanReadinessItem(
+                "SDK 项目",
+                false,
+                isBlocking: true,
+                "尚未激活 SDK 项目",
+                "请到「SDK 管理」导入/激活 SDK 后再回来。"));
+            PlanReadinessItems.Add(new PlanReadinessItem(
+                "芯片型号",
+                false,
+                isBlocking: true,
+                "无可用芯片",
+                "导入 SDK 扫描结果后会出现芯片型号。"));
+            PlanReadinessItems.Add(new PlanReadinessItem(
+                "外设列表",
+                false,
+                isBlocking: true,
+                "无外设",
+                "请在「SDK 管理」完成扫描导入。"));
+            PlanReadinessItems.Add(new PlanReadinessItem(
+                "Clang 编译器",
+                false,
+                isBlocking: true,
+                "未检查",
+                "请到「自动化测试」→「获取内置」Clang。"));
+            HasPlanBlockingGaps = true;
+            HasPlanWarningGaps = false;
+            PlanReadinessSummary = "缺少 SDK 项目：无法生成/执行。请先到「SDK 管理」。";
+            return;
+        }
+
+        // 1) SDK
+        var project = await _projects.GetByIdAsync(pid);
+        var sdkOk = project is not null;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "SDK 项目",
+            sdkOk,
+            isBlocking: true,
+            sdkOk ? $"{project!.Name} · {project.Version ?? "—"}" : "项目记录缺失",
+            "请到「SDK 管理」重新导入或激活。"));
+
+        // 2) Chip
+        var chipOk = !string.IsNullOrWhiteSpace(PlanChip) && ChipFilterOptions.Count > 0;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "芯片型号",
+            chipOk,
+            isBlocking: true,
+            chipOk ? chipLabel : "未选择或未解析到芯片",
+            "请在「芯片管理」确认，或回「SDK 管理」重新扫描导入。"));
+
+        // 3) Peripherals
+        var periCount = PeripheralFilters.Count(p => !IsAllPeripherals(p));
+        var periOk = periCount > 0 && (!IsAllPeripherals(periFilter) || periCount > 0);
+        if (!IsAllPeripherals(periFilter) && !PeripheralFilters.Contains(periFilter!))
+            periOk = false;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "外设范围",
+            periOk,
+            isBlocking: true,
+            periOk
+                ? (IsAllPeripherals(periFilter) ? $"共 {periCount} 个外设（将全部生成）" : $"{periLabel}（当前芯片下）")
+                : (periCount == 0 ? "当前芯片下无外设" : $"外设「{periLabel}」不在列表中"),
+            "请到「外设管理」核对模块；或改选「(全部)」/有效外设名。"));
+
+        // 4) Inline LL functions in scope
+        var chipName = string.IsNullOrWhiteSpace(PlanChip) ? null : PlanChip.Trim();
+        var inlineCount = await _data.CountFunctionsAsync(
+            pid, peripheralName: periScope, chipName: chipName, form: "inline_definition");
+        // Fallback without chipName if chip tagging is incomplete on older imports.
+        if (inlineCount == 0 && chipName is not null)
+            inlineCount = await _data.CountFunctionsAsync(
+                pid, peripheralName: periScope, form: "inline_definition");
+        var inlineOk = inlineCount > 0;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "LL inline 函数",
+            inlineOk,
+            isBlocking: true,
+            inlineOk ? $"范围内 {inlineCount} 个（生成原料）" : $"范围内 0 个（{chipLabel} / {periLabel}）",
+            "请到「LL 函数库」确认该芯片/外设是否有 inline 定义；若列表为空请回「SDK 管理」重新导入。"));
+
+        // 5) Deep parse (warning — generator may still work, quality drops)
+        var parsedSuccess = await _data.CountFunctionsAsync(
+            pid, peripheralName: periScope, chipName: chipName, form: "inline_definition",
+            parseStatus: nameof(LlParseStatus.Success));
+        var parsedPartial = await _data.CountFunctionsAsync(
+            pid, peripheralName: periScope, chipName: chipName, form: "inline_definition",
+            parseStatus: nameof(LlParseStatus.Partial));
+        if (parsedSuccess + parsedPartial == 0 && chipName is not null)
+        {
+            parsedSuccess = await _data.CountFunctionsAsync(
+                pid, peripheralName: periScope, form: "inline_definition",
+                parseStatus: nameof(LlParseStatus.Success));
+            parsedPartial = await _data.CountFunctionsAsync(
+                pid, peripheralName: periScope, form: "inline_definition",
+                parseStatus: nameof(LlParseStatus.Partial));
+        }
+        var parsedCount = parsedSuccess + parsedPartial;
+        var parseOk = parsedCount > 0;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "LL 深度解析",
+            parseOk,
+            isBlocking: false,
+            parseOk
+                ? $"已解析 {parsedCount}/{Math.Max(inlineCount, parsedCount)}（Success+Partial）"
+                : "范围内尚未深度解析",
+            "请到「LL 函数库」执行深度解析，否则生成用例质量会很差甚至为 0。"));
+
+        // 6) Registers (needed by virtual MCU)
+        Guid? chipId = ResolveSelectedChipId();
+        var registerCount = await _data.CountRegistersAsync(pid, chipId: chipId, hideReserved: true);
+        if (registerCount == 0 && chipId is not null)
+            registerCount = await _data.CountRegistersAsync(pid, hideReserved: true);
+        var regOk = registerCount > 0;
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "寄存器映射",
+            regOk,
+            isBlocking: true,
+            regOk ? $"已解析约 {registerCount} 个寄存器" : "尚未解析寄存器",
+            "请到「寄存器管理」对当前芯片执行解析；虚拟 MCU 依赖寄存器映射才能执行。"));
+
+        // 7) Clang
+        var clangOk = false;
+        var clangDetail = "未检查";
+        try
+        {
+            var env = await _engine.CheckCompilerAsync(pid);
+            clangOk = env.ClangFound;
+            clangDetail = clangOk
+                ? (string.IsNullOrWhiteSpace(env.ClangVersion) ? "已找到 clang" : env.ClangVersion!)
+                : (env.Missing.Count > 0 ? string.Join("；", env.Missing.Take(3)) : (env.Summary ?? "未找到 clang"));
+        }
+        catch (Exception ex)
+        {
+            clangDetail = "检查失败：" + ex.Message;
+        }
+
+        PlanReadinessItems.Add(new PlanReadinessItem(
+            "Clang 编译器",
+            clangOk,
+            isBlocking: true,
+            clangDetail,
+            "请到「自动化测试」→「获取内置」Clang（或配置本机 clang.exe），否则批量执行会编译失败。"));
+
+        HasPlanBlockingGaps = PlanReadinessItems.Any(x => !x.IsOk && x.IsBlocking);
+        HasPlanWarningGaps = PlanReadinessItems.Any(x => !x.IsOk && !x.IsBlocking);
+        if (!HasPlanBlockingGaps && !HasPlanWarningGaps)
+        {
+            PlanReadinessSummary =
+                $"前置齐全：{chipLabel} / {periLabel}，可直接「生成并按计划执行」。";
+        }
+        else if (HasPlanBlockingGaps)
+        {
+            var missing = PlanReadinessItems.Where(x => !x.IsOk && x.IsBlocking).Select(x => x.Title);
+            PlanReadinessSummary = "还缺：" + string.Join("、", missing) + "（点「生成并按计划执行」也会拦截并提示）";
+        }
+        else
+        {
+            var missing = PlanReadinessItems.Where(x => !x.IsOk).Select(x => x.Title);
+            PlanReadinessSummary = "可继续，但建议先处理：" + string.Join("、", missing);
+        }
+    }
+}
+
+public sealed class PlanReadinessItem
+{
+    public PlanReadinessItem(string title, bool isOk, bool isBlocking, string detail, string hint)
+    {
+        Title = title;
+        IsOk = isOk;
+        IsBlocking = isBlocking;
+        Detail = detail;
+        Hint = hint;
+        StatusMark = isOk ? "✓" : (isBlocking ? "✕" : "!");
+        StatusLabel = isOk ? "就绪" : (isBlocking ? "缺少" : "建议");
+    }
+
+    public string Title { get; }
+    public bool IsOk { get; }
+    public bool IsBlocking { get; }
+    public string Detail { get; }
+    public string Hint { get; }
+    public string StatusMark { get; }
+    public string StatusLabel { get; }
 }
 
 public sealed class FailurePickItem : ObservableObject

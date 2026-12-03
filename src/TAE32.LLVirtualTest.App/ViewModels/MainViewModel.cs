@@ -91,6 +91,31 @@ public partial class MainViewModel : ObservableObject
         view.GroupDescriptions?.Add(new PropertyGroupDescription(nameof(NavMenuItem.Group)));
         NavItemsView = view;
         CurrentPage = _dashboard;
+        _sdk.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SdkManagementViewModel.StatusMessage) && _sdk.IsBusy)
+            {
+                if (!string.IsNullOrWhiteSpace(_sdk.StatusMessage))
+                    StatusText = _sdk.StatusMessage;
+                return;
+            }
+
+            if (e.PropertyName != nameof(SdkManagementViewModel.IsBusy))
+                return;
+
+            if (_sdk.IsBusy)
+            {
+                StatusText = string.IsNullOrWhiteSpace(_sdk.StatusMessage)
+                    ? "SDK 扫描/导入进行中…"
+                    : _sdk.StatusMessage;
+                return;
+            }
+
+            StatusText = string.IsNullOrWhiteSpace(_sdk.StatusMessage) ? "就绪" : _sdk.StatusMessage;
+            // Scan finished while user was on another tab — refresh that page now that SQLite is free.
+            if (SelectedNav != NavigationItem.SdkManagement)
+                _ = LoadPageAsync(SelectedNav);
+        };
         _navReady = true;
     }
 
@@ -114,66 +139,75 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadPageAsync(NavigationItem item)
     {
-        StatusText = "加载中…";
+        // Switching tabs while SDK scan/import holds the SQLite write lock used to freeze the UI
+        // (page RefreshAsync waited on the same DB). Allow navigation, but skip refreshes until idle.
+        var sdkBusy = _sdk.IsBusy;
+        StatusText = sdkBusy
+            ? "SDK 扫描/导入进行中…切换页面可继续浏览，数据页暂缓刷新"
+            : "加载中…";
+
         switch (item)
         {
             case NavigationItem.Dashboard:
                 Title = "工作台";
                 CurrentPage = _dashboard;
-                await _dashboard.RefreshAsync();
+                if (!sdkBusy) await _dashboard.RefreshAsync();
                 break;
             case NavigationItem.SdkManagement:
                 Title = "SDK 管理";
                 CurrentPage = _sdk;
-                await _sdk.RefreshAsync();
+                if (!sdkBusy) await _sdk.RefreshAsync();
                 break;
             case NavigationItem.ChipManagement:
                 Title = "芯片管理";
                 CurrentPage = _chips;
-                await _chips.RefreshAsync();
+                if (!sdkBusy) await _chips.RefreshAsync();
                 break;
             case NavigationItem.PeripheralManagement:
                 Title = "外设管理";
                 CurrentPage = _peripherals;
-                await _peripherals.RefreshAsync();
+                if (!sdkBusy) await _peripherals.RefreshAsync();
                 break;
             case NavigationItem.LlFunctionLibrary:
                 Title = "LL 函数库";
                 CurrentPage = _functions;
-                await _functions.RefreshAsync();
+                if (!sdkBusy) await _functions.RefreshAsync();
                 break;
             case NavigationItem.FunctionCallGraph:
                 Title = "函数调用关系";
                 CurrentPage = _callGraph;
-                await _callGraph.RefreshAsync();
+                if (!sdkBusy) await _callGraph.RefreshAsync();
                 break;
             case NavigationItem.RegisterManagement:
                 Title = "寄存器管理";
                 CurrentPage = _registers;
-                await _registers.RefreshAsync();
+                if (!sdkBusy) await _registers.RefreshAsync();
                 break;
             case NavigationItem.VirtualMcu:
                 Title = "虚拟 MCU";
                 CurrentPage = _virtualMcu;
-                await _virtualMcu.RefreshAsync();
+                if (!sdkBusy) await _virtualMcu.RefreshAsync();
                 break;
             case NavigationItem.AutomationTest:
                 Title = "自动化测试";
                 CurrentPage = _automationTest;
-                await _automationTest.RefreshAsync();
+                if (!sdkBusy) await _automationTest.RefreshAsync();
                 break;
             case NavigationItem.TestReport:
                 Title = "测试管理与报告";
                 CurrentPage = _testManagement;
-                await _testManagement.RefreshAsync();
+                if (!sdkBusy) await _testManagement.RefreshAsync();
                 break;
             case NavigationItem.Settings:
                 Title = "系统设置";
                 CurrentPage = _settings;
-                await _settings.RefreshDiagnosticsCommand.ExecuteAsync(null);
+                if (!sdkBusy) await _settings.RefreshDiagnosticsCommand.ExecuteAsync(null);
                 break;
         }
-        StatusText = "就绪";
+
+        StatusText = _sdk.IsBusy
+            ? "SDK 扫描/导入进行中…"
+            : "就绪";
     }
 
     public async Task ReloadAfterDataStoreMutationAsync()

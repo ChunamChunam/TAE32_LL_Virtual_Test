@@ -16,6 +16,9 @@
           <Button Content="清空勾选" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ClearAllSelectionCommand}" Margin="0,0,8,0"/>
           <Button Content="解析勾选" Command="{Binding DeepParseSelectedCommand}" Margin="0,0,8,0"
                   ToolTip="深度解析已勾选函数；若未勾选则解析当前高亮行"/>
+          <Button Content="{Binding DeepParsePeripheralButtonText}" Command="{Binding DeepParsePeripheralCommand}"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0"
+                  ToolTip="按筛选栏所选外设深度解析（需同时选具体芯片与外设，不可选「全部」）"/>
           <Button Content="{Binding DeepParseButtonText}" Command="{Binding DeepParseCommand}"
                   ToolTip="按筛选栏所选芯片深度解析其 SDK 的全部 LL 头文件；请先选择具体芯片（不可选「全部」）"/>
         </StackPanel>
@@ -121,10 +124,13 @@
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn Header="函数名" Binding="{Binding FunctionName}" Width="1.6*"/>
-            <DataGridTextColumn Header="芯片" Binding="{Binding ChipName}" Width="88"/>
+            <DataGridTextColumn Header="函数名" Binding="{Binding FunctionName}" Width="1.6*"
+                                ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
+            <DataGridTextColumn Header="芯片" Binding="{Binding ChipName}" Width="88"
+                                ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
             <DataGridTextColumn Header="外设" Binding="{Binding PeripheralName}" Width="72"/>
-            <DataGridTextColumn Header="形式" Binding="{Binding Form}" Width="108"/>
+            <DataGridTextColumn Header="形式" Binding="{Binding Form}" Width="108"
+                                ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
             <DataGridTextColumn Header="解析" Binding="{Binding ParseStatus}" Width="72"/>
             <DataGridTextColumn Header="文件" Binding="{Binding FilePath}" Width="2*"
                                 ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>

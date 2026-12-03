@@ -8,6 +8,22 @@
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
+    <Border Grid.RowSpan="2" Style="{StaticResource ModalOverlayStyle}" Panel.ZIndex="20"
+            Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
+      <Border Style="{StaticResource ModalBusyCardStyle}">
+        <StackPanel>
+          <ProgressBar IsIndeterminate="True" Height="4" Width="280" Margin="0,0,0,16"
+                       HorizontalAlignment="Center"
+                       Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
+          <TextBlock Text="{Binding BusyOverlayText}" TextAlignment="Center" TextWrapping="Wrap"
+                     FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
+          <TextBlock Margin="0,10,0,0" TextAlignment="Center" FontSize="12"
+                     Foreground="{StaticResource BrushTextMuted}"
+                     Text="后台执行中，可切换其它页面；完成后回本页查看结果。"/>
+        </StackPanel>
+      </Border>
+    </Border>
+
     <Border Grid.Row="0" Style="{StaticResource AppCardBorderStyle}" Margin="0,0,0,12">
       <Grid>
         <StackPanel>
@@ -53,9 +69,11 @@
           </WrapPanel>
           <DataGrid ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}">
             <DataGrid.Columns>
-              <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*" MinWidth="120"/>
+              <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*" MinWidth="120"
+                                  ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
               <DataGridTextColumn Header="状态" Binding="{Binding ScanStatus}" Width="90" MinWidth="64"/>
-              <DataGridTextColumn Header="最近导入" Binding="{Binding LastImportedAtUtc, Converter={StaticResource BeijingTime}}" Width="160" MinWidth="120"/>
+              <DataGridTextColumn Header="最近导入" Binding="{Binding LastImportedAtUtc, Converter={StaticResource BeijingTime}}" Width="160" MinWidth="120"
+                                  ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
             </DataGrid.Columns>
           </DataGrid>
         </DockPanel>
@@ -122,10 +140,12 @@
             </WrapPanel>
 
             <Border Margin="0,16,0,0" Style="{StaticResource NoteBannerStyle}" Padding="10,8">
-              <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource BrushAccent}" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource BrushTextPrimary}"
+                         FontWeight="SemiBold" TextWrapping="Wrap"/>
             </Border>
 
-            <TextBlock Margin="0,12,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource BrushTextMuted}"
+            <TextBlock Margin="0,12,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource BrushTextPrimary}"
+                       Opacity="0.78"
                        Text="扫描会解析真实 .h/.c，生成 Chip / Peripheral / LL 函数 JSON，再写入本地数据库。"/>
           </StackPanel>
         </ScrollViewer>

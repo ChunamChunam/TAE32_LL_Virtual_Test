@@ -89,36 +89,120 @@
             </DockPanel>
           </Border>
           <Border Grid.Column="1" Background="{StaticResource BrushBgCard}" BorderBrush="{StaticResource BrushBorder}" BorderThickness="1" CornerRadius="2" Padding="10">
-            <StackPanel>
-              <TextBlock Text="编辑计划" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
-              <TextBlock Text="名称" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
-              <TextBox Text="{Binding PlanName, UpdateSourceTrigger=PropertyChanged}"/>
-              <TextBlock Text="芯片型号" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
-              <ComboBox ItemsSource="{Binding ChipFilterOptions}"
-                        SelectedItem="{Binding PlanChip}"
-                        IsEditable="False"
-                        ToolTip="已导入 SDK 解析入库的全部芯片型号（每包通常 1 个）；默认选中当前激活 SDK 对应型号"/>
-              <TextBlock Text="外设范围" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
-              <ComboBox ItemsSource="{Binding PeripheralFilters}"
-                        SelectedItem="{Binding PlanPeripheral}"
-                        IsEditable="False"
-                        ToolTip="列表仅含当前芯片型号下的外设；选具体名 = 仅该外设；选「(全部)」= 该芯片全部外设"/>
-              <TextBlock Text="随芯片型号联动；选「(全部)」= 该芯片全部外设" Foreground="{StaticResource BrushTextMuted}"
-                         FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
-              <TextBlock Text="测试类型" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
-              <TextBox Text="{Binding PlanTestType, UpdateSourceTrigger=PropertyChanged}"/>
-              <WrapPanel Margin="0,12,0,0">
-                <Button Content="保存计划" Command="{Binding SavePlanCommand}"/>
-                <Button Content="复制" Command="{Binding DuplicatePlanCommand}"/>
-                <Button Content="归档" Command="{Binding ArchivePlanCommand}"
-                        ToolTip="归档后仍可在「全部状态 / 仅归档」中查看与恢复"/>
-                <Button Content="恢复" Command="{Binding RestorePlanCommand}"
-                        Style="{StaticResource GhostButtonStyle}"
-                        ToolTip="将已归档计划恢复为 Active"/>
-                <Button Content="生成并按计划执行" Command="{Binding RunPlanCommand}"
-                        ToolTip="自动保存/保留当前计划（名称为空则按芯片·外设·时间生成），再按外设范围生成用例并批量执行"/>
-              </WrapPanel>
-            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <TextBlock Text="编辑计划" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
+                <TextBlock Text="{Binding PlanUsageHint}" Foreground="{StaticResource BrushTextMuted}"
+                           FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="名称" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
+                <TextBox Text="{Binding PlanName, UpdateSourceTrigger=PropertyChanged}"
+                         helpers:TextBoxAssist.Placeholder="可留空：执行时自动按 芯片·外设·时间 命名"/>
+                <TextBlock Text="芯片型号" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
+                <ComboBox ItemsSource="{Binding ChipFilterOptions}"
+                          SelectedItem="{Binding PlanChip}"
+                          IsEditable="False"
+                          ToolTip="已导入 SDK 解析入库的全部芯片型号（每包通常 1 个）；默认选中当前激活 SDK 对应型号"/>
+                <TextBlock Text="外设范围" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
+                <ComboBox ItemsSource="{Binding PeripheralFilters}"
+                          SelectedItem="{Binding PlanPeripheral}"
+                          IsEditable="False"
+                          ToolTip="列表仅含当前芯片型号下的外设；选具体名 = 仅该外设；选「(全部)」= 该芯片全部外设"/>
+                <TextBlock Text="随芯片型号联动；选「(全部)」= 该芯片全部外设" Foreground="{StaticResource BrushTextMuted}"
+                           FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="测试类型" Foreground="{StaticResource BrushTextMuted}" Margin="0,8,0,0"/>
+                <TextBox Text="{Binding PlanTestType, UpdateSourceTrigger=PropertyChanged}"/>
+                <WrapPanel Margin="0,12,0,0">
+                  <Button Content="保存计划" Command="{Binding SavePlanCommand}"/>
+                  <Button Content="复制" Command="{Binding DuplicatePlanCommand}"/>
+                  <Button Content="归档" Command="{Binding ArchivePlanCommand}"
+                          ToolTip="归档后仍可在「全部状态 / 仅归档」中查看与恢复"/>
+                  <Button Content="恢复" Command="{Binding RestorePlanCommand}"
+                          Style="{StaticResource GhostButtonStyle}"
+                          ToolTip="将已归档计划恢复为 Active"/>
+                  <Button Content="生成并按计划执行" Command="{Binding RunPlanCommand}"
+                          ToolTip="须通过下方前置检查中的「缺少」项（建议项会二次确认）。通过后保存计划，再按外设生成并批量执行"/>
+                </WrapPanel>
+
+                <Border Margin="0,14,0,0" Padding="10,8"
+                        Background="{StaticResource BrushBgInput}"
+                        BorderBrush="{StaticResource BrushBorder}" BorderThickness="1" CornerRadius="2">
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,4">
+                      <Button DockPanel.Dock="Right" Style="{StaticResource GhostButtonStyle}"
+                              Content="重新检查" Padding="8,2" Margin="8,0,0,0"
+                              Command="{Binding CheckPlanReadinessCommand}"
+                              ToolTip="按当前芯片/外设重新检查缺少项"/>
+                      <TextBlock FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
+                                 Text="生成并执行 · 前置检查" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap"
+                               Foreground="{StaticResource BrushAccent}"
+                               Text="{Binding PlanReadinessSummary}"/>
+                    <ItemsControl ItemsSource="{Binding PlanReadinessItems}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Padding="0,5" BorderBrush="{StaticResource BrushBorder}" BorderThickness="0,0,0,1">
+                            <Grid>
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="22"/>
+                                <ColumnDefinition Width="78"/>
+                                <ColumnDefinition Width="*"/>
+                              </Grid.ColumnDefinitions>
+                              <TextBlock Grid.Column="0" FontWeight="SemiBold" VerticalAlignment="Top"
+                                         Text="{Binding StatusMark}">
+                                <TextBlock.Style>
+                                  <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource BrushDanger}"/>
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding IsOk}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
+                                      </DataTrigger>
+                                      <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                          <Condition Binding="{Binding IsOk}" Value="False"/>
+                                          <Condition Binding="{Binding IsBlocking}" Value="False"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Foreground" Value="#FFB45309"/>
+                                      </MultiDataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </TextBlock.Style>
+                              </TextBlock>
+                              <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                <TextBlock FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{StaticResource BrushTextPrimary}"
+                                           Text="{Binding Title}"/>
+                                <TextBlock FontSize="10" Foreground="{StaticResource BrushTextMuted}"
+                                           Text="{Binding StatusLabel}"/>
+                              </StackPanel>
+                              <StackPanel Grid.Column="2">
+                                <TextBlock FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource BrushTextPrimary}"
+                                           Text="{Binding Detail}"/>
+                                <TextBlock FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                                           Foreground="{StaticResource BrushTextMuted}"
+                                           Text="{Binding Hint}">
+                                  <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                      <Setter Property="Visibility" Value="Visible"/>
+                                      <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsOk}" Value="True">
+                                          <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                      </Style.Triggers>
+                                    </Style>
+                                  </TextBlock.Style>
+                                </TextBlock>
+                              </StackPanel>
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
           </Border>
         </Grid>
       </TabItem>
@@ -768,16 +852,19 @@
     <!-- Busy overlay -->
     <Border Grid.RowSpan="3" Style="{StaticResource ModalOverlayStyle}"
             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520">
-        <ProgressBar IsIndeterminate="True" Height="4" Width="280" Margin="0,0,0,16"
-                     Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
-        <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
-                   FontSize="15" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"/>
-        <TextBlock Text="请勿关闭窗口；大批量执行可能耗时较长" Foreground="{StaticResource BrushTextMuted}"
-                   FontSize="12" TextAlignment="Center"/>
-        <Button Content="取消执行" Command="{Binding CancelBatchCommand}" Margin="0,20,0,0"
-                HorizontalAlignment="Center"/>
-      </StackPanel>
+      <Border Style="{StaticResource ModalBusyCardStyle}">
+        <StackPanel>
+          <ProgressBar IsIndeterminate="True" Height="4" Width="280" Margin="0,0,0,16"
+                       HorizontalAlignment="Center"
+                       Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
+          <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
+                     FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="请勿关闭窗口；大批量执行可能耗时较长" Foreground="{StaticResource BrushTextMuted}"
+                     FontSize="12" TextAlignment="Center"/>
+          <Button Content="取消执行" Command="{Binding CancelBatchCommand}" Margin="0,20,0,0"
+                  HorizontalAlignment="Center"/>
+        </StackPanel>
+      </Border>
     </Border>
   </Grid>
 </UserControl>

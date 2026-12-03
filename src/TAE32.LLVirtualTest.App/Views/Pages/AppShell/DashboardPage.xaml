@@ -4,161 +4,185 @@
   <Grid Margin="0,0,8,0">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="*" MinHeight="140"/>
+      <RowDefinition Height="*" MinHeight="220"/>
     </Grid.RowDefinitions>
 
-    <Border Grid.Row="0" Style="{StaticResource AppCardBorderStyle}" Margin="0,0,0,12">
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
+    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+      <Grid Margin="0,0,0,12">
         <StackPanel>
-          <TextBlock Text="工作台" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
-          <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource BrushTextMuted}"
+          <TextBlock Text="工作台" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
+          <TextBlock Margin="0,4,0,0" Foreground="{StaticResource BrushTextMuted}"
                      Text="主数字来自 SQLite 已导入数据。"/>
         </StackPanel>
-        <Button Grid.Column="1" VerticalAlignment="Top"
+        <Button HorizontalAlignment="Right" VerticalAlignment="Top"
                 Style="{StaticResource SecondaryButtonStyle}"
                 Content="刷新数据" Command="{Binding RefreshCommand}"/>
       </Grid>
-    </Border>
 
-    <StackPanel Grid.Row="1">
-      <TextBlock Style="{StaticResource DashboardSectionTitleStyle}" Text="项目概览"/>
-      <Grid Margin="0,0,0,8">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Style="{StaticResource DashboardKpiCardStyle}" Margin="0,0,10,0">
+      <UniformGrid Columns="3" Margin="0,0,0,10">
+        <Border Style="{StaticResource DashboardKpiCardStyle}" Margin="0,0,8,0" Padding="0">
           <Grid>
             <Border Width="3" HorizontalAlignment="Left" Background="{StaticResource BrushAccent}"/>
-            <StackPanel Margin="16,14,14,14">
+            <StackPanel Margin="14,12,12,12">
               <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="SDK 项目"/>
-              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" Text="{Binding SdkProjectCount}"/>
-              <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="DFP / 扫描工程"/>
+              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" FontSize="26" Text="{Binding SdkProjectCount}"/>
+              <TextBlock Margin="0,2,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="DFP / 扫描工程"/>
             </StackPanel>
           </Grid>
         </Border>
-        <Border Grid.Column="1" Style="{StaticResource DashboardKpiCardStyle}" Margin="0,0,10,0">
+        <Border Style="{StaticResource DashboardKpiCardStyle}" Margin="0,0,8,0" Padding="0">
           <Grid>
             <Border Width="3" HorizontalAlignment="Left" Background="{StaticResource BrushAccent}"/>
-            <StackPanel Margin="16,14,14,14">
+            <StackPanel Margin="14,12,12,12">
               <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="芯片型号"/>
-              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" Text="{Binding ChipCount}"/>
-              <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="当前库内芯片记录"/>
+              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" FontSize="26" Text="{Binding ChipCount}"/>
+              <TextBlock Margin="0,2,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="当前库内芯片记录"/>
             </StackPanel>
           </Grid>
         </Border>
-        <Border Grid.Column="2" Style="{StaticResource DashboardKpiCardStyle}" Margin="0">
+        <Border Style="{StaticResource DashboardKpiCardStyle}" Margin="0" Padding="0">
           <Grid>
             <Border Width="3" HorizontalAlignment="Left" Background="{StaticResource BrushAccent}"/>
-            <StackPanel Margin="16,14,14,14">
+            <StackPanel Margin="14,12,12,12">
               <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="外设模块"/>
-              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" Text="{Binding PeripheralCount}"/>
-              <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="含 CORTEX，不含 ll.h 公共头"/>
+              <TextBlock Style="{StaticResource DashboardKpiValueStyle}" FontSize="26" Text="{Binding PeripheralCount}"/>
+              <TextBlock Margin="0,2,0,0" FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="含 CORTEX，不含 ll.h 公共头"/>
             </StackPanel>
           </Grid>
         </Border>
-      </Grid>
-    </StackPanel>
+      </UniformGrid>
 
-    <StackPanel Grid.Row="2" Margin="0,4,0,0">
-      <TextBlock Style="{StaticResource DashboardSectionTitleStyle}" Text="LL 与导入状态"/>
-      <Grid Margin="0,0,0,8">
+      <Grid Margin="0,0,0,10">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="1.15*"/>
+          <ColumnDefinition Width="1.2*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-
-        <Border Grid.Column="0" Style="{StaticResource AppCardBorderStyle}" Margin="0,0,10,0" Padding="16">
+        <Border Grid.Column="0" Style="{StaticResource AppCardBorderStyle}" Margin="0,0,8,0" Padding="14,10">
           <StackPanel>
-            <TextBlock Text="LL 函数规模" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
-            <Grid Margin="0,14,0,0">
+            <TextBlock Text="LL 函数规模" FontWeight="SemiBold"/>
+            <Grid Margin="0,8,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="1"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
               <StackPanel Grid.Column="0">
-                <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="全形式（含宏/声明等）"/>
-                <TextBlock Style="{StaticResource DashboardKpiValueStyle}" FontSize="28"
-                           Foreground="{StaticResource BrushAccent}" Text="{Binding LlFunctionCount}"/>
+                <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="全形式"/>
+                <TextBlock FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"
+                           Text="{Binding LlFunctionCount}"/>
               </StackPanel>
-              <Border Grid.Column="1" Width="1" Margin="8,4" Background="{StaticResource BrushBorder}"/>
+              <Border Grid.Column="1" Width="1" Margin="10,2" Background="{StaticResource BrushBorder}"/>
               <StackPanel Grid.Column="2">
-                <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="Inline 定义（测试主口径）"/>
-                <TextBlock Style="{StaticResource DashboardKpiValueStyle}" FontSize="28"
-                           Foreground="{StaticResource BrushAccent}" Text="{Binding InlineFunctionCount}"/>
+                <TextBlock Style="{StaticResource DashboardKpiLabelStyle}" Text="Inline 定义"/>
+                <TextBlock FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"
+                           Text="{Binding InlineFunctionCount}"/>
               </StackPanel>
             </Grid>
           </StackPanel>
         </Border>
-
-        <Border Grid.Column="1" Style="{StaticResource AppCardBorderStyle}" Padding="16">
+        <Border Grid.Column="1" Style="{StaticResource AppCardBorderStyle}" Padding="14,10">
           <StackPanel>
-            <TextBlock Text="扫描与导入" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"/>
-            <TextBlock Margin="0,12,0,0" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
-                       Foreground="{StaticResource BrushTextPrimary}" Text="{Binding ScanStatusText}"/>
-            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-              <TextBlock Foreground="{StaticResource BrushTextMuted}" FontSize="12" Text="最近导入　"/>
-              <TextBlock Foreground="{StaticResource BrushAccent}" FontSize="12" Text="{Binding LastImportText}"/>
-            </StackPanel>
+            <TextBlock Text="扫描与导入" FontWeight="SemiBold"/>
+            <TextBlock Margin="0,8,0,0" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                       Text="{Binding ScanStatusText}"/>
+            <TextBlock Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource BrushTextMuted}">
+              <Run Text="最近导入  "/>
+              <Run Foreground="{StaticResource BrushAccent}" Text="{Binding LastImportText}"/>
+            </TextBlock>
           </StackPanel>
         </Border>
       </Grid>
+
+      <TextBlock Style="{StaticResource DashboardSectionTitleStyle}" Text="常用流程" Margin="0,0,0,6"/>
+      <UniformGrid Columns="4" Margin="0,0,0,0">
+        <Border Style="{StaticResource AppCardBorderStyle}" Margin="0,0,8,0" Padding="10,10">
+          <StackPanel>
+            <Border Style="{StaticResource StepIndexStyle}" HorizontalAlignment="Left" Margin="0,0,0,6">
+              <TextBlock Text="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"/>
+            </Border>
+            <TextBlock FontWeight="SemiBold" Text="SDK 管理"/>
+            <TextBlock Margin="0,3,0,0" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{StaticResource BrushTextMuted}" Text="确认工程、扫描并导入"/>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource AppCardBorderStyle}" Margin="0,0,8,0" Padding="10,10">
+          <StackPanel>
+            <Border Style="{StaticResource StepIndexStyle}" HorizontalAlignment="Left" Margin="0,0,0,6">
+              <TextBlock Text="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"/>
+            </Border>
+            <TextBlock FontWeight="SemiBold" Text="LL / 寄存器"/>
+            <TextBlock Margin="0,3,0,0" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{StaticResource BrushTextMuted}" Text="深度解析与核对"/>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource AppCardBorderStyle}" Margin="0,0,8,0" Padding="10,10">
+          <StackPanel>
+            <Border Style="{StaticResource StepIndexStyle}" HorizontalAlignment="Left" Margin="0,0,0,6">
+              <TextBlock Text="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"/>
+            </Border>
+            <TextBlock FontWeight="SemiBold" Text="自动化测试"/>
+            <TextBlock Margin="0,3,0,0" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{StaticResource BrushTextMuted}" Text="生成用例并执行"/>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource AppCardBorderStyle}" Margin="0" Padding="10,10">
+          <StackPanel>
+            <Border Style="{StaticResource StepIndexStyle}" HorizontalAlignment="Left" Margin="0,0,0,6">
+              <TextBlock Text="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource BrushAccent}"/>
+            </Border>
+            <TextBlock FontWeight="SemiBold" Text="测试管理"/>
+            <TextBlock Margin="0,3,0,0" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{StaticResource BrushTextMuted}" Text="计划批跑与报告"/>
+          </StackPanel>
+        </Border>
+      </UniformGrid>
     </StackPanel>
 
-    <DockPanel Grid.Row="3" LastChildFill="True" Margin="0,4,0,0">
-      <TextBlock DockPanel.Dock="Top" Style="{StaticResource DashboardSectionTitleStyle}" Text="常用流程"/>
-      <Border Style="{StaticResource AppCardBorderStyle}" Padding="16" VerticalAlignment="Stretch">
-        <UniformGrid Columns="2" Rows="2">
-          <DockPanel Margin="0,0,16,12" VerticalAlignment="Center">
-            <Border DockPanel.Dock="Left" Style="{StaticResource StepIndexStyle}">
-              <TextBlock Text="1" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{StaticResource BrushAccent}"/>
-            </Border>
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock FontWeight="SemiBold" Text="SDK 管理"/>
-              <TextBlock FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="确认工程、扫描并导入基线数据"/>
-            </StackPanel>
-          </DockPanel>
-          <DockPanel Margin="0,0,0,12" VerticalAlignment="Center">
-            <Border DockPanel.Dock="Left" Style="{StaticResource StepIndexStyle}">
-              <TextBlock Text="3" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{StaticResource BrushAccent}"/>
-            </Border>
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock FontWeight="SemiBold" Text="自动化测试"/>
-              <TextBlock FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="勾选函数生成用例、隔离进程执行"/>
-            </StackPanel>
-          </DockPanel>
-          <DockPanel Margin="0,0,16,0" VerticalAlignment="Center">
-            <Border DockPanel.Dock="Left" Style="{StaticResource StepIndexStyle}">
-              <TextBlock Text="2" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{StaticResource BrushAccent}"/>
-            </Border>
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock FontWeight="SemiBold" Text="LL 函数库 / 寄存器"/>
-              <TextBlock FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="深度解析、核对寄存器与外设实例"/>
-            </StackPanel>
-          </DockPanel>
-          <DockPanel VerticalAlignment="Center">
-            <Border DockPanel.Dock="Left" Style="{StaticResource StepIndexStyle}">
-              <TextBlock Text="4" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                         Foreground="{StaticResource BrushAccent}"/>
-            </Border>
-            <StackPanel VerticalAlignment="Center">
-              <TextBlock FontWeight="SemiBold" Text="测试管理"/>
-              <TextBlock FontSize="11" Foreground="{StaticResource BrushTextMuted}" Text="计划批跑、历史统计与报告导出"/>
-            </StackPanel>
-          </DockPanel>
-        </UniformGrid>
-      </Border>
-    </DockPanel>
+    <Border Grid.Row="1" Style="{StaticResource AppCardBorderStyle}" Padding="0" Margin="0,8,0,0">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Top" Padding="12,10,12,8"
+                BorderBrush="{StaticResource BrushBorder}" BorderThickness="0,0,0,1">
+          <TextBlock FontWeight="SemiBold" Text="{Binding PeripheralOverviewHint}"
+                     TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <DataGrid ItemsSource="{Binding PeripheralOverview}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  HeadersVisibility="Column"
+                  CanUserAddRows="False"
+                  SelectionMode="Single"
+                  BorderThickness="0"
+                  RowHeaderWidth="0"
+                  GridLinesVisibility="Horizontal">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="序号" Binding="{Binding SerialNumber, TargetNullValue='—'}" Width="56"
+                                SortMemberPath="SerialNumber"/>
+            <DataGridTextColumn Header="外设" Binding="{Binding Name}" Width="120"
+                                ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
+            <DataGridTextColumn Header="芯片" Binding="{Binding ChipName}" Width="140"
+                                ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
+            <DataGridTextColumn Header="Inline" Binding="{Binding InlineFunctionCount}" Width="70"/>
+            <DataGridTextColumn Header="全形式" Binding="{Binding AllFormsFunctionCount}" Width="70"/>
+            <DataGridTemplateColumn Header="Inline 规模" Width="*" MinWidth="160">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Grid Height="12" Margin="2,0" VerticalAlignment="Center">
+                    <Border Background="{StaticResource BrushAccentSoft}" CornerRadius="1"/>
+                    <Border HorizontalAlignment="Left"
+                            Width="{Binding BarWidth}"
+                            Background="{StaticResource BrushAccent}"
+                            CornerRadius="1"/>
+                  </Grid>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </Border>
   </Grid>
 </UserControl>

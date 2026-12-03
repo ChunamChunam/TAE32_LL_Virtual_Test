@@ -70,13 +70,15 @@ public sealed class LlSdkScanService : ISdkScanService
         foreach (var path in hFiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var text = await ReadTextAsync(path, cancellationToken);
+            var text = await ReadTextAsync(path, cancellationToken).ConfigureAwait(false);
             var rel = ToRel(packageRoot, path);
             fileDatas.Add(new FileData(path, rel, Path.GetFileName(path), text));
         }
 
         var chipModel = DiscoverChip(fileDatas) ?? "UNKNOWN";
         var peripherals = DiscoverPeripherals(fileDatas, chipModel);
+        // CPU-heavy regex over large headers — yield so callers on UI sync stay responsive.
+        await Task.Yield();
         var functions = ExtractFunctions(fileDatas, chipModel, peripherals, cancellationToken);
 
         var generated = new List<string>();
@@ -100,7 +102,8 @@ public sealed class LlSdkScanService : ISdkScanService
             ["chip_count"] = 1
         };
         var chipPath = Path.Combine(outputDirectory, "03_ChipDiscovery.json");
-        await File.WriteAllTextAsync(chipPath, JsonSerializer.Serialize(chipDoc, JsonOpts), Encoding.UTF8, cancellationToken);
+        await File.WriteAllTextAsync(chipPath, JsonSerializer.Serialize(chipDoc, JsonOpts), Encoding.UTF8, cancellationToken)
+            .ConfigureAwait(false);
         generated.Add(chipPath);
 
         var periList = peripherals.Select((p, i) => new Dictionary<string, object?>
@@ -133,7 +136,8 @@ public sealed class LlSdkScanService : ISdkScanService
             ["peripherals"] = periList
         };
         var periPath = Path.Combine(outputDirectory, "04_PeripheralDiscovery.json");
-        await File.WriteAllTextAsync(periPath, JsonSerializer.Serialize(periDoc, JsonOpts), Encoding.UTF8, cancellationToken);
+        await File.WriteAllTextAsync(periPath, JsonSerializer.Serialize(periDoc, JsonOpts), Encoding.UTF8, cancellationToken)
+            .ConfigureAwait(false);
         generated.Add(periPath);
 
         var inlineCount = functions.Count(f => f.Form == "inline_definition");
@@ -161,7 +165,8 @@ public sealed class LlSdkScanService : ISdkScanService
             }).ToList()
         };
         var funcPath = Path.Combine(outputDirectory, "05_LLFunctionDiscovery.json");
-        await File.WriteAllTextAsync(funcPath, JsonSerializer.Serialize(funcDoc, JsonOpts), Encoding.UTF8, cancellationToken);
+        await File.WriteAllTextAsync(funcPath, JsonSerializer.Serialize(funcDoc, JsonOpts), Encoding.UTF8, cancellationToken)
+            .ConfigureAwait(false);
         generated.Add(funcPath);
 
         // Lightweight summary for UI verification
@@ -177,7 +182,8 @@ public sealed class LlSdkScanService : ISdkScanService
         summary.AppendLine($"- 函数全形式: **{functions.Count}**");
         summary.AppendLine($"- inline 定义: **{inlineCount}**");
         summary.AppendLine($"- 头文件: **{hFiles.Count}**");
-        await File.WriteAllTextAsync(summaryPath, summary.ToString(), Encoding.UTF8, cancellationToken);
+        await File.WriteAllTextAsync(summaryPath, summary.ToString(), Encoding.UTF8, cancellationToken)
+            .ConfigureAwait(false);
         generated.Add(summaryPath);
 
         _logger.LogInformation(
@@ -596,12 +602,12 @@ public sealed class LlSdkScanService : ISdkScanService
             {
                 await using var fs = File.OpenRead(path);
                 using var reader = new StreamReader(fs, enc, detectEncodingFromByteOrderMarks: true);
-                return await reader.ReadToEndAsync(ct);
+                return await reader.ReadToEndAsync(ct).ConfigureAwait(false);
             }
             catch (DecoderFallbackException) { }
             catch (ArgumentException) { }
         }
-        return await File.ReadAllTextAsync(path, Encoding.UTF8, ct);
+        return await File.ReadAllTextAsync(path, Encoding.UTF8, ct).ConfigureAwait(false);
     }
 
     private static SdkScanResult Fail(string message) => new()

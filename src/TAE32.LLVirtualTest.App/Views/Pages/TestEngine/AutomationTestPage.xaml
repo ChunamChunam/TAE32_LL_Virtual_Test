@@ -400,20 +400,22 @@
 
     <Border Grid.RowSpan="2" Style="{StaticResource ModalOverlayStyle}"
             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520" MinWidth="320">
-        <ProgressBar Height="6" Width="320" Margin="0,0,0,16"
-                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                     IsIndeterminate="{Binding IsProgressIndeterminate}"
-                     Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
-        <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
-                   FontSize="15" TextAlignment="Center" TextWrapping="Wrap"/>
-        <TextBlock Margin="0,10,0,0" Foreground="{StaticResource BrushTextMuted}" FontSize="12"
-                   TextAlignment="Center" TextWrapping="Wrap"
-                   Text="大批量操作可能持续数分钟，进度条未走完前请勿重复点击。"/>
-        <Button Content="取消" Command="{Binding CancelRunCommand}" Margin="0,20,0,0"
-                HorizontalAlignment="Center"
-                Visibility="{Binding ShowBusyCancel, Converter={StaticResource BoolToVis}}"/>
-      </StackPanel>
+      <Border Style="{StaticResource ModalBusyCardStyle}" MinWidth="320">
+        <StackPanel>
+          <ProgressBar Height="6" Width="320" Margin="0,0,0,16" HorizontalAlignment="Center"
+                       Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                       IsIndeterminate="{Binding IsProgressIndeterminate}"
+                       Foreground="{StaticResource BrushAccent}" Background="{StaticResource BrushBorder}"/>
+          <TextBlock Text="{Binding BusyOverlayText}" Foreground="{StaticResource BrushTextPrimary}"
+                     FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
+          <TextBlock Margin="0,10,0,0" Foreground="{StaticResource BrushTextMuted}" FontSize="12"
+                     TextAlignment="Center" TextWrapping="Wrap"
+                     Text="大批量操作可能持续数分钟，进度条未走完前请勿重复点击。"/>
+          <Button Content="取消" Command="{Binding CancelRunCommand}" Margin="0,20,0,0"
+                  HorizontalAlignment="Center"
+                  Visibility="{Binding ShowBusyCancel, Converter={StaticResource BoolToVis}}"/>
+        </StackPanel>
+      </Border>
     </Border>
   </Grid>
 </UserControl>

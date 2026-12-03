@@ -27,9 +27,12 @@
     </StackPanel>
     <DataGrid ItemsSource="{Binding Items}">
       <DataGrid.Columns>
-        <DataGridTextColumn Header="序号" Binding="{Binding SerialNumber}" Width="50"/>
-        <DataGridTextColumn Header="外设" Binding="{Binding Name}" Width="100"/>
-        <DataGridTextColumn Header="所属芯片" Binding="{Binding ChipName}" Width="110"/>
+        <DataGridTextColumn Header="序号" Binding="{Binding SerialNumber, TargetNullValue='—'}" Width="56"
+                            SortMemberPath="SerialNumber"/>
+        <DataGridTextColumn Header="外设" Binding="{Binding Name}" Width="100"
+                            ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
+        <DataGridTextColumn Header="所属芯片" Binding="{Binding ChipName}" Width="110"
+                            ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
         <DataGridTextColumn Header="Inline 函数数" Binding="{Binding InlineFunctionCount}" Width="100"/>
         <DataGridTextColumn Header="相关文件" Binding="{Binding RelatedFiles}" Width="2*"
                             ElementStyle="{StaticResource DataGridEllipsisTextStyle}"/>
