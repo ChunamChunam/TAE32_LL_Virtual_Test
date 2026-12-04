@@ -165,9 +165,25 @@ public sealed class LlTestCaseStore : ILlTestCaseStore
             cancellationToken);
     }
 
+    /// <summary>Serialize SQLite writes when generation/execution runs in parallel.</summary>
+    private static readonly SemaphoreSlim DbWriteGate = new(1, 1);
+
     public async Task<int> InsertManyAsync(IReadOnlyList<LlTestCaseEditModel> models, CancellationToken cancellationToken = default)
     {
         if (models.Count == 0) return 0;
+        await DbWriteGate.WaitAsync(cancellationToken);
+        try
+        {
+            return await InsertManyCoreAsync(models, cancellationToken);
+        }
+        finally
+        {
+            DbWriteGate.Release();
+        }
+    }
+
+    private async Task<int> InsertManyCoreAsync(IReadOnlyList<LlTestCaseEditModel> models, CancellationToken cancellationToken)
+    {
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
 
         // One LL function → one auto case. Regenerating replaces ALL prior auto cases
@@ -389,11 +405,19 @@ public sealed class LlTestCaseStore : ILlTestCaseStore
 
     public async Task SaveRunAsync(LlTestRun run, CancellationToken cancellationToken = default)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-        var existing = await db.LlTestRuns.FirstOrDefaultAsync(x => x.Id == run.Id, cancellationToken);
-        if (existing is null) db.LlTestRuns.Add(run);
-        else db.Entry(existing).CurrentValues.SetValues(run);
-        await db.SaveChangesAsync(cancellationToken);
+        await DbWriteGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var existing = await db.LlTestRuns.FirstOrDefaultAsync(x => x.Id == run.Id, cancellationToken);
+            if (existing is null) db.LlTestRuns.Add(run);
+            else db.Entry(existing).CurrentValues.SetValues(run);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            DbWriteGate.Release();
+        }
     }
 
     public static LlTestCaseEditModel ToEdit(LlTestCase c)

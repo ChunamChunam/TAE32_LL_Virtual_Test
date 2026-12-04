@@ -151,17 +151,22 @@
         </StackPanel>
         <TabControl>
           <TabItem Header="基本信息">
-            <StackPanel Margin="0,4,0,0">
-              <TextBlock Text="签名" Foreground="{StaticResource BrushTextMuted}" FontSize="11"/>
-              <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" MinHeight="48"
-                       Text="{Binding DetailSignature, Mode=OneWay}"/>
-              <TextBlock Text="返回类型" Foreground="{StaticResource BrushTextMuted}" FontSize="11" Margin="0,8,0,0"/>
-              <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" MinHeight="36"
-                       Text="{Binding DetailReturn, Mode=OneWay}"/>
-              <TextBlock Text="参数" Foreground="{StaticResource BrushTextMuted}" FontSize="11" Margin="0,8,0,0"/>
-              <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}"
-                       Text="{Binding DetailParameters, Mode=OneWay}"/>
-            </StackPanel>
+            <!-- 详情区高度由下方 * 行限制；StackPanel 必须自带滚动，否则参数等被裁切且无滚动条 -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          CanContentScroll="False">
+              <StackPanel Margin="0,4,8,8">
+                <TextBlock Text="签名" Foreground="{StaticResource BrushTextMuted}" FontSize="11"/>
+                <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" MinHeight="48"
+                         Text="{Binding DetailSignature, Mode=OneWay}"/>
+                <TextBlock Text="返回类型" Foreground="{StaticResource BrushTextMuted}" FontSize="11" Margin="0,8,0,0"/>
+                <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" MinHeight="36"
+                         Text="{Binding DetailReturn, Mode=OneWay}"/>
+                <TextBlock Text="参数" Foreground="{StaticResource BrushTextMuted}" FontSize="11" Margin="0,8,0,0"/>
+                <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" MinHeight="72"
+                         Text="{Binding DetailParameters, Mode=OneWay}"/>
+              </StackPanel>
+            </ScrollViewer>
           </TabItem>
           <TabItem Header="源码">
             <TextBox Style="{StaticResource MonospaceReadOnlyTextBoxStyle}" Text="{Binding DetailSource, Mode=OneWay}"/>

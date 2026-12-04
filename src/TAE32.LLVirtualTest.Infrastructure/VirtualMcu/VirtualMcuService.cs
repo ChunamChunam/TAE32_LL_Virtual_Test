@@ -37,7 +37,22 @@ public sealed class VirtualMcuService : IVirtualMcuService
         if (options.ChipId is Guid cid) q = q.Where(c => c.Id == cid);
         if (options.SdkProjectId is Guid pid) q = q.Where(c => c.SdkProjectId == pid);
         var chip = await q.FirstOrDefaultAsync(cancellationToken);
-        return chip?.ModelName ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel;
+        if (!string.IsNullOrWhiteSpace(chip?.ModelName))
+            return chip!.ModelName;
+
+        if (options.SdkProjectId is Guid spid)
+        {
+            var sdkRoot = await db.SdkProjects.AsNoTracking()
+                .Where(p => p.Id == spid)
+                .Select(p => p.SdkRootPath)
+                .FirstOrDefaultAsync(cancellationToken);
+            var discovered = Core.Sdk.SdkSeriesLayout.ResolveChipModel(sdkRoot);
+            if (!string.IsNullOrWhiteSpace(discovered))
+                return discovered!;
+        }
+
+        throw new InvalidOperationException(
+            "无法确定虚拟 MCU 芯片型号：请先选择芯片，或确认当前 SDK 已扫描导入。");
     }
 
     public async Task InitializeAsync(Guid mcuId, CancellationToken cancellationToken = default)

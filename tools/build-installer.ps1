@@ -6,7 +6,7 @@
 .EXAMPLE
   .\tools\build-installer.ps1
   .\tools\build-installer.ps1 -SkipPublish
-  .\tools\build-installer.ps1 -Configuration Release -Version 1.0.0
+  .\tools\build-installer.ps1 -Configuration Release -Version 1.0.3
 #>
 [CmdletBinding()]
 param(

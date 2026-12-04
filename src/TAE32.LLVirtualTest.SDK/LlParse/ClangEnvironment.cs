@@ -21,7 +21,10 @@ public sealed class ClangEnvironment
     {
         var sdkRoot = Path.GetFullPath(sdkRootPath);
         var layout = SdkSeriesLayout.Discover(sdkRoot);
-        var familyId = layout?.FamilyId ?? Core.Sdk.SdkSeriesLayout.FallbackFamilyId;
+        var familyId = layout?.FamilyId;
+        if (string.IsNullOrWhiteSpace(familyId))
+            throw new InvalidOperationException(
+                $"无法从 SDK 识别芯片系列：{sdkRoot}。请选择已包含 tae32*_ll_*.h 的芯片 SDK。");
         var llRoot = layout?.LlRoot ?? sdkRoot;
 
         var missing = new List<string>();
@@ -89,7 +92,7 @@ public sealed class ClangEnvironment
             LlRoot = llRoot,
             BridgeRoot = bridgeRoot,
             FamilyId = familyId,
-            ChipModel = layout?.ChipModel ?? familyId.ToUpperInvariant(),
+            ChipModel = layout?.ChipModel ?? SdkSeriesLayout.NormalizeChipModel(familyId) ?? familyId,
             DeviceHeaderFileName = familyId + ".h",
             LlConfFileName = familyId + "_ll_conf.h",
             IncludePaths = includes,

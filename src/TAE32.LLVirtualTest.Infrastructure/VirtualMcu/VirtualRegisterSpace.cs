@@ -59,22 +59,48 @@ internal sealed class VirtualRegisterSpace : IVirtualRegisterSpace
 
     public bool TryGetSlot(string instanceOrStruct, string memberName, out VirtualRegisterSlot? slot)
     {
-        var key = $"{instanceOrStruct}.{memberName}";
-        if (_byName.TryGetValue(key, out slot)) return true;
-        if (_byStructMember.TryGetValue(key, out slot)) return true;
+        if (TryGetSlotExact(instanceOrStruct, memberName, out slot))
+            return true;
+
         // LL module EFLASH / empty DMA shell → chip instances FLASH / DMA0.
         if (instanceOrStruct.Equals("EFLASH", StringComparison.OrdinalIgnoreCase))
         {
-            if (_byName.TryGetValue($"FLASH.{memberName}", out slot)) return true;
-            if (_byStructMember.TryGetValue($"FLASH.{memberName}", out slot)) return true;
+            if (TryGetSlotExact("FLASH", memberName, out slot)) return true;
         }
 
         if (instanceOrStruct.Equals("DMA", StringComparison.OrdinalIgnoreCase))
         {
-            if (_byName.TryGetValue($"DMA0.{memberName}", out slot)) return true;
-            if (_byStructMember.TryGetValue($"DMA0.{memberName}", out slot)) return true;
+            if (TryGetSlotExact("DMA0", memberName, out slot)) return true;
         }
 
+        // Generator may invent IQDIV0 from CH[n] while chip flat map is IQDIV.CR0 / IQDIV.DNDL0.
+        var instNum = System.Text.RegularExpressions.Regex.Match(
+            instanceOrStruct, @"^([A-Za-z_]+?)(\d+)$");
+        if (instNum.Success)
+        {
+            var root = instNum.Groups[1].Value;
+            var ch = instNum.Groups[2].Value;
+            if (TryGetSlotExact(root, memberName, out slot)) return true;
+            // IQDIV0.DNDL / IQDIV0.CR → IQDIV.DNDL0 / IQDIV.CR0
+            if (!System.Text.RegularExpressions.Regex.IsMatch(memberName, @"\d+$")
+                && TryGetSlotExact(root, memberName + ch, out slot))
+                return true;
+        }
+
+        // CH[n].DNDL / SOR / RLTH (LL) vs flat DNDL0 / SOR0 / RLTH0 (chip.h).
+        if (!System.Text.RegularExpressions.Regex.IsMatch(memberName, @"\d+$")
+            && TryGetSlotExact(instanceOrStruct, memberName + "0", out slot))
+            return true;
+
+        slot = null;
+        return false;
+    }
+
+    private bool TryGetSlotExact(string instanceOrStruct, string memberName, out VirtualRegisterSlot? slot)
+    {
+        var key = $"{instanceOrStruct}.{memberName}";
+        if (_byName.TryGetValue(key, out slot)) return true;
+        if (_byStructMember.TryGetValue(key, out slot)) return true;
         slot = null;
         return false;
     }

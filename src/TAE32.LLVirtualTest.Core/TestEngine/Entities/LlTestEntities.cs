@@ -68,7 +68,8 @@ public class LlCompilerProfile
     public string Name { get; set; } = "default";
     public string? ClangPath { get; set; }
     public string ExtraArgs { get; set; } = string.Empty;
-    public string ExtraDefines { get; set; } = SdkSeriesLayout.FallbackChipModel;
+    /// <summary>Series macros are filled from the active SDK at compile time; do not seed G58 here.</summary>
+    public string ExtraDefines { get; set; } = string.Empty;
     public string ExtraIncludes { get; set; } = string.Empty;
     public int DefaultTimeoutMs { get; set; } = 10000;
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;

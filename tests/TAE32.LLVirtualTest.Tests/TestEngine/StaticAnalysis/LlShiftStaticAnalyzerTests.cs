@@ -251,6 +251,14 @@ public class LlShiftStaticAnalyzerTests
         LlShiftStaticAnalyzer.RegisterHintsMatch(
                 "CTRL", "FD", "CAN0_CTRL_FD_ISO_Msk")
             .Should().BeTrue();
+        // IQDIV: CH[n].CR vs IQDIV_CR0_*_Msk
+        LlShiftStaticAnalyzer.RegisterHintsMatch(
+                "CR", "CR0", "IQDIV_CR0_ERR0CLR_Msk")
+            .Should().BeTrue();
+        LlShiftStaticAnalyzer.RegisterHintsMatch(
+                "DNDL", "DNDL0", "IQDIV_DNDL0_DIV0DNDL_Msk")
+            .Should().BeTrue();
+        LlShiftStaticAnalyzer.RegisterHintsMatch("CR", "SR0").Should().BeFalse();
     }
 
     [Fact]

@@ -301,21 +301,19 @@ public sealed class LlSdkScanService : ISdkScanService
                 || f.Name.EndsWith("_ll_def.h", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            // Prefer @defgroup FOO_LL / filename over @brief.
+            // Brief often uses instance-style names (IQDIVx, UARTx) which would become IQDIVX/UARTX
+            // and then fail to match LL_IQDIV_* / LL_UART_* function tags (count stays 0).
             string? name = null;
-            var brief = ReBriefHeader.Match(f.Text);
-            if (brief.Success)
-                name = brief.Groups[1].Value.Split('(')[0].Trim();
-
-            if (name is null)
+            var highConfidence = false;
+            foreach (Match m in ReDefgroup.Matches(f.Text))
             {
-                foreach (Match m in ReDefgroup.Matches(f.Text))
+                var g = m.Groups[1].Value;
+                if (Regex.IsMatch(g, @"^[A-Za-z][A-Za-z0-9]*_LL$"))
                 {
-                    var g = m.Groups[1].Value;
-                    if (Regex.IsMatch(g, @"^[A-Za-z][A-Za-z0-9]*_LL$"))
-                    {
-                        name = g[..^3];
-                        break;
-                    }
+                    name = g[..^3];
+                    highConfidence = true;
+                    break;
                 }
             }
 
@@ -327,6 +325,20 @@ public sealed class LlSdkScanService : ISdkScanService
                     var token = fm.Groups[1].Value.ToUpperInvariant();
                     if (token is "DEF") continue;
                     name = token;
+                    highConfidence = true;
+                }
+            }
+
+            if (name is null)
+            {
+                var brief = ReBriefHeader.Match(f.Text);
+                if (brief.Success)
+                {
+                    var raw = brief.Groups[1].Value.Split('(')[0].Trim();
+                    // Strip trailing instance pluralizer "x" (IQDIVx → IQDIV); keep real modules like GPTMRX.
+                    if (raw.Length > 1 && raw[^1] == 'x' && char.IsUpper(raw[^2]))
+                        raw = raw[..^1];
+                    name = raw;
                 }
             }
 
@@ -356,8 +368,8 @@ public sealed class LlSdkScanService : ISdkScanService
                 RelatedFiles = new List<string> { f.RelPath },
                 Instances = FilterInstances(name, instances),
                 Typedefs = typedefs,
-                Confidence = brief.Success ? "高" : "中",
-                Status = brief.Success ? "自动识别" : "待确认",
+                Confidence = highConfidence ? "高" : "中",
+                Status = highConfidence ? "自动识别" : "待确认",
                 Notes = name == "LPTMR" && instances.Any(i => i.StartsWith("TMR"))
                     ? "模块名 LPTMR 与实例宏可能为 TMRn"
                     : null

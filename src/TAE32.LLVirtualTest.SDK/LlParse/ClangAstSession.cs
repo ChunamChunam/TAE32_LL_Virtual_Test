@@ -50,8 +50,12 @@ public sealed class ClangAstSession : IDisposable
         var sb = new StringBuilder();
         sb.AppendLine("/* Auto wrapper for Clang TU */");
         if (includeParseBridgeConf)
-            sb.AppendLine(
-                $"#include \"{llConfFileName ?? SdkSeriesLayout.FallbackFamilyId + "_ll_conf.h"}\"");
+        {
+            if (string.IsNullOrWhiteSpace(llConfFileName))
+                throw new ArgumentException(
+                    "llConfFileName is required (must match the selected chip series).", nameof(llConfFileName));
+            sb.AppendLine($"#include \"{llConfFileName}\"");
+        }
         sb.AppendLine($"#include \"{includeHeaderFileName}\"");
         File.WriteAllText(wrapper, sb.ToString(), Encoding.UTF8);
         return wrapper;

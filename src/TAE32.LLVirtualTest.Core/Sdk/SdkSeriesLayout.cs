@@ -8,10 +8,16 @@ namespace TAE32.LLVirtualTest.Core.Sdk;
 /// </summary>
 public sealed class SdkSeriesLayout
 {
-    /// <summary>Last-resort family when discovery fails (established Phase-1 baseline).</summary>
+    /// <summary>
+    /// Packaging / Phase-1 baseline default only (default SDK path, empty DB seed).
+    /// Do not use this to override a selected chip or a discovered series during tests.
+    /// </summary>
     public const string FallbackFamilyId = "tae32g58xx";
 
-    /// <summary>Last-resort chip model when discovery fails.</summary>
+    /// <summary>
+    /// Packaging / Phase-1 baseline default only. Prefer <see cref="Discover"/> or
+    /// <see cref="ResolveChipModel"/> with the selected chip / SDK root.
+    /// </summary>
     public const string FallbackChipModel = "TAE32G58xx";
 
     private static readonly Regex ChipHeaderName = new(
@@ -192,6 +198,83 @@ public sealed class SdkSeriesLayout
     {
         var m = LlAnyHeaderName.Match(Path.GetFileName(fileName));
         return m.Success ? m.Groups["fam"].Value.ToLowerInvariant() : null;
+    }
+
+    /// <summary>
+    /// Normalize a chip model / family token to lowercase family id (e.g. TAE32F561x → tae32f561x).
+    /// </summary>
+    public static string? ToFamilyId(string? chipModelOrFamily)
+    {
+        if (string.IsNullOrWhiteSpace(chipModelOrFamily))
+            return null;
+
+        var token = chipModelOrFamily.Trim();
+        // Drop path/filename wrappers: ".../tae32f561x_ll_gpio.h" or "TAE32F561x_LL_Driver"
+        var fromHeader = TryFamilyIdFromLlHeader(token);
+        if (!string.IsNullOrWhiteSpace(fromHeader))
+            return fromHeader;
+
+        var m = Regex.Match(token, @"tae32[a-z0-9]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return m.Success ? m.Value.ToLowerInvariant() : null;
+    }
+
+    /// <summary>Normalize to display chip model (e.g. tae32f561x → TAE32F561x).</summary>
+    public static string? NormalizeChipModel(string? chipModelOrFamily)
+    {
+        var fam = ToFamilyId(chipModelOrFamily);
+        return string.IsNullOrWhiteSpace(fam) ? null : ToChipModel(fam);
+    }
+
+    /// <summary>
+    /// Resolve family id from SDK discovery, then selected chip hint, then LL header name.
+    /// Never invents G58 when another series is implied.
+    /// </summary>
+    public static string? ResolveFamilyId(string? sdkRootPath, string? chipModelHint = null, string? llHeaderHint = null)
+    {
+        if (!string.IsNullOrWhiteSpace(sdkRootPath))
+        {
+            var layout = Discover(sdkRootPath);
+            if (!string.IsNullOrWhiteSpace(layout?.FamilyId))
+                return layout!.FamilyId;
+        }
+
+        return ToFamilyId(chipModelHint) ?? TryFamilyIdFromLlHeader(llHeaderHint ?? "");
+    }
+
+    /// <summary>
+    /// Resolve chip model from SDK discovery, then selected chip hint, then LL header name.
+    /// </summary>
+    public static string? ResolveChipModel(string? sdkRootPath, string? chipModelHint = null, string? llHeaderHint = null)
+    {
+        if (!string.IsNullOrWhiteSpace(chipModelHint))
+        {
+            var fromHint = NormalizeChipModel(chipModelHint);
+            if (!string.IsNullOrWhiteSpace(fromHint))
+                return fromHint;
+            var trimmed = chipModelHint.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed))
+                return trimmed;
+        }
+
+        if (!string.IsNullOrWhiteSpace(sdkRootPath))
+        {
+            var layout = Discover(sdkRootPath);
+            if (!string.IsNullOrWhiteSpace(layout?.ChipModel))
+                return layout!.ChipModel;
+        }
+
+        var fam = TryFamilyIdFromLlHeader(llHeaderHint ?? "");
+        return string.IsNullOrWhiteSpace(fam) ? null : ToChipModel(fam);
+    }
+
+    /// <summary>True when <paramref name="define"/> looks like a TAE32 series compile define.</summary>
+    public static bool IsSeriesDefine(string? define)
+    {
+        if (string.IsNullOrWhiteSpace(define)) return false;
+        var token = define.Trim();
+        var eq = token.IndexOf('=');
+        if (eq > 0) token = token[..eq];
+        return ToFamilyId(token) is not null;
     }
 
     public static bool IsAuthoritativeHeader(string path)

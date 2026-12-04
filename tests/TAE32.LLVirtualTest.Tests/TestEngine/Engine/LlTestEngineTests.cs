@@ -120,9 +120,26 @@ public class TestHarnessGeneratorTests
         src.Should().NotContain("return -2;");
     }
 
-    [Fact]
-    public void Generate_Can_Wait_Uses_Host_Ack_Without_Infinite_Loop()
+    private static string? FindSdkLl(string packageFolder, string relativeLl)
     {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var cand = Path.Combine(dir.FullName, "SDKContent", packageFolder, relativeLl);
+            if (File.Exists(cand)) return cand;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    [Fact]
+    public void Generate_Can_Wait_Uses_Host_Ack_From_G58_Ll_Body()
+    {
+        var ll = FindSdkLl(
+            "Tai-Action.TAE32G58xx_DFP.2.0.0 ReleaseV2.0.0",
+            Path.Combine("SDK", "Drivers", "TAE32G58xx_Driver", "LL", "tae32g58xx_ll_can.h"));
+        if (ll is null) return;
+
         var src = TestHarnessGenerator.Generate(
             "LL_CAN_ETB_WaitBufferRelease",
             "tae32g58xx_ll_can.h",
@@ -131,11 +148,63 @@ public class TestHarnessGeneratorTests
                 new LlTestParameterValue { Name = "CANx", Type = "CAN_TypeDef*", ValueExpression = "CAN0" }
             },
             "void",
-            "CAN0");
+            "CAN0",
+            llSourcePath: ll);
 
         src.Should().Contain("CAN0_CTRL_EREL_Msk");
+        src.Should().Contain("PERIx->CTRL");
         src.Should().Contain("break; /* host: buffer release ack");
         src.Should().NotContain("LL_CAN_ETB_WaitBufferRelease(PERIx)");
+    }
+
+    [Fact]
+    public void Generate_Can_Wait_F561_Uses_Symbols_From_Ll_Body()
+    {
+        var ll = FindSdkLl(
+            "TAE32F561x_FW_AlphaV2.0.0",
+            Path.Combine("Drivers", "TAE32F561x_Driver", "LL", "tae32f561x_ll_can.h"));
+        if (ll is null) return;
+
+        var src = TestHarnessGenerator.Generate(
+            "LL_CAN_ETB_WaitBufferRelease",
+            "tae32f561x_ll_can.h",
+            new[]
+            {
+                new LlTestParameterValue { Name = "CANx", Type = "CAN_TypeDef*", ValueExpression = "CAN0" }
+            },
+            "void",
+            "CAN0",
+            deviceHeaderFileName: "tae32f561x.h",
+            llSourcePath: ll);
+
+        src.Should().Contain("CAN0_RXR_EREL_Msk");
+        src.Should().Contain("PERIx->RXR");
+        src.Should().NotContain("CAN0_CTRL_EREL_Msk");
+        src.Should().Contain("break; /* host: buffer release ack");
+    }
+
+    [Fact]
+    public void Generate_Can_Prb_BufferAddress_F561_Uses_Member_From_Ll_Body()
+    {
+        var ll = FindSdkLl(
+            "TAE32F561x_FW_AlphaV2.0.0",
+            Path.Combine("Drivers", "TAE32F561x_Driver", "LL", "tae32f561x_ll_can.h"));
+        if (ll is null) return;
+
+        var src = TestHarnessGenerator.Generate(
+            "LL_CAN_PRB_GetDataBufferAddress",
+            "tae32f561x_ll_can.h",
+            new[]
+            {
+                new LlTestParameterValue { Name = "CANx", Type = "const CAN_TypeDef*", ValueExpression = "CAN0" }
+            },
+            "uint32_t",
+            "CAN0",
+            deviceHeaderFileName: "tae32f561x.h",
+            llSourcePath: ll);
+
+        src.Should().Contain("PBUFDT");
+        src.Should().NotContain("RBUFDT");
     }
 }
 

@@ -37,6 +37,19 @@ public sealed class TestBatchRunRequest
     public string? ScopeValue { get; set; }
     public IReadOnlyList<Guid>? ExplicitCaseIds { get; set; }
 
+    /// <summary>Selected chip model from the plan / library (drives Virtual MCU + report).</summary>
+    public string? ChipModelName { get; set; }
+
+    /// <summary>Selected chip id from the plan / library when known.</summary>
+    public Guid? ChipId { get; set; }
+
+    /// <summary>
+    /// Parallel workers for case compile/execute. Null = auto (CPU-based).
+    /// Hard-capped by the engine (default max 4) so large batches queue clang jobs.
+    /// Use 1 to force sequential.
+    /// </summary>
+    public int? MaxDegreeOfParallelism { get; set; }
+
     /// <summary>
     /// Legacy flag: when true and <see cref="RetryMode"/> is empty, behaves as <c>NonPassed</c>.
     /// </summary>

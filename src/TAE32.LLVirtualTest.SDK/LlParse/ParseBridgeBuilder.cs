@@ -33,8 +33,10 @@ public sealed class ParseBridgeBuilder
         familyId ??= SdkSeriesLayout.Discover(llRoot)?.FamilyId
                      ?? Directory.EnumerateFiles(llRoot, "tae32*_ll_*.h", SearchOption.TopDirectoryOnly)
                          .Select(SdkSeriesLayout.TryFamilyIdFromLlHeader)
-                         .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id))
-                     ?? Core.Sdk.SdkSeriesLayout.FallbackFamilyId;
+                         .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
+        if (string.IsNullOrWhiteSpace(familyId))
+            throw new InvalidOperationException(
+                $"Parse Bridge 无法识别芯片系列：{llRoot}。请使用所选芯片的 LL 目录。");
 
         var headers = SdkSeriesLayout.EnumerateLlModuleHeaders(llRoot, familyId).ToList();
         if (headers.Count == 0)

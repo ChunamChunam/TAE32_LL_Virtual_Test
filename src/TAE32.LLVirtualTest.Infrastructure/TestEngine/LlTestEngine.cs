@@ -71,52 +71,46 @@ public sealed class LlTestEngine : ILLTestEngine
                 .ToListAsync(cancellationToken);
         }
 
-        var pending = new List<LlTestCaseEditModel>(32);
-        var casesSaved = 0;
-        var processed = 0;
-
-        async Task FlushAsync()
+        if (functions.Count == 0)
         {
-            if (pending.Count == 0) return;
-            casesSaved += await _store.InsertManyAsync(pending, cancellationToken);
-            pending.Clear();
+            progress?.Report((0, 0, 0, peripheralName));
+            return (0, 0);
         }
 
-        for (var i = 0; i < functions.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            processed++;
-            IReadOnlyList<LlTestCaseEditModel> generated;
-            try
+        var bag = new System.Collections.Concurrent.ConcurrentBag<LlTestCaseEditModel>();
+        var processed = 0;
+        // Generation is CPU/IO bound on headers — size from cores, not one worker per function.
+        var degree = Math.Min(ClangCompilerService.ResolveCpuParallelism(), functions.Count);
+
+        await Parallel.ForEachAsync(
+            functions,
+            new ParallelOptions
             {
-                // Progress heartbeat (flush so redirected logs stay live).
-                if (peripheralName.Equals("HRPWM", StringComparison.OrdinalIgnoreCase)
-                    && (i + 1) >= 590)
+                MaxDegreeOfParallelism = degree,
+                CancellationToken = cancellationToken
+            },
+            async (fn, ct) =>
+            {
+                try
                 {
-                    Console.WriteLine($"  … gen {i + 1}/{functions.Count} {functions[i].FunctionName}");
-                    Console.Out.Flush();
+                    var generated = await _generator.GenerateAsync(fn.Id, ct).ConfigureAwait(false);
+                    foreach (var g in generated)
+                        bag.Add(g);
+                }
+                catch
+                {
+                    // Skip failed function; keep batch moving.
                 }
 
-                generated = await _generator.GenerateAsync(functions[i].Id, cancellationToken);
-            }
-            catch
-            {
-                progress?.Report((i + 1, functions.Count, casesSaved, peripheralName));
-                if (i % 4 == 0)
-                    await Task.Yield();
-                continue;
-            }
+                var done = Interlocked.Increment(ref processed);
+                if (done == functions.Count || done % 4 == 0)
+                    progress?.Report((done, functions.Count, bag.Count, peripheralName));
+            }).ConfigureAwait(false);
 
-            pending.AddRange(generated);
-            if (pending.Count >= 24)
-                await FlushAsync();
-
-            progress?.Report((i + 1, functions.Count, casesSaved, peripheralName));
-            if (i % 3 == 0)
-                await Task.Yield();
-        }
-
-        await FlushAsync();
+        var models = bag.ToList();
+        var casesSaved = models.Count == 0
+            ? 0
+            : await _store.InsertManyAsync(models, cancellationToken).ConfigureAwait(false);
         progress?.Report((functions.Count, functions.Count, casesSaved, peripheralName));
         return (processed, casesSaved);
     }
@@ -337,14 +331,30 @@ public sealed class LlTestEngine : ILLTestEngine
             var seriesLayout = string.IsNullOrWhiteSpace(project?.SdkRootPath)
                 ? null
                 : Core.Sdk.SdkSeriesLayout.Discover(project.SdkRootPath);
-            var familyId = seriesLayout?.FamilyId;
-            var defaultLlHeader = string.IsNullOrWhiteSpace(familyId)
-                ? Core.Sdk.SdkSeriesLayout.FallbackFamilyId + "_ll_gpio.h"
-                : familyId + "_ll_gpio.h";
+            var familyId = seriesLayout?.FamilyId
+                           ?? Core.Sdk.SdkSeriesLayout.ResolveFamilyId(
+                               project?.SdkRootPath, entity.ChipModelName, entity.SourceFile);
+            if (string.IsNullOrWhiteSpace(familyId))
+            {
+                run.Status = nameof(LlTestRunStatus.Error);
+                run.FailureReason =
+                    $"无法确定芯片系列（用例芯片={entity.ChipModelName ?? "—"}）。请确认已选择正确芯片并导入对应 SDK。";
+                L(run.FailureReason);
+                stages.Add(new LlTestStageResult
+                {
+                    Stage = LlTestExecutionStage.Compile,
+                    Succeeded = false,
+                    Message = run.FailureReason
+                });
+                return await FinishAsync(run, stages, execLog, sw, null, Array.Empty<LlTestAssertionResult>(), Array.Empty<VirtualAccessRecord>());
+            }
+
+            var defaultLlHeader = familyId + "_ll_gpio.h";
             var header = Path.GetFileName(entity.SourceFile ?? defaultLlHeader);
             if (string.IsNullOrWhiteSpace(header)) header = defaultLlHeader;
             var deviceHeader = seriesLayout?.DeviceHeaderFileName
-                               ?? TestHarnessGenerator.ResolveDeviceHeaderFileName(null, header);
+                               ?? TestHarnessGenerator.ResolveDeviceHeaderFileName(
+                                   familyId + ".h", header);
 
             // Recover params from signature when case JSON left them empty (old drafts).
             var defaultPeri = entity.PeripheralName ?? "PERI";
@@ -371,7 +381,8 @@ public sealed class LlTestEngine : ILLTestEngine
                 periHint,
                 edit.FunctionSignature ?? entity.FunctionSignature,
                 edit.PreludeCalls,
-                deviceHeader);
+                deviceHeader,
+                llSourcePath: resolvedSource);
 
             // Reject unsafe harness (unsupported pointer params)
             if (harness.Contains("return -2;"))
@@ -787,7 +798,8 @@ public sealed class LlTestEngine : ILLTestEngine
         var filePart = "nofile";
         if (!string.IsNullOrWhiteSpace(resolvedSource) && File.Exists(resolvedSource))
             filePart = File.GetLastWriteTimeUtc(resolvedSource).Ticks.ToString();
-        return $"v2|{llFunctionId:N}|{filePart}|sqlite-macros";
+        // Bump version when RegisterHintsMatch / analyzer rules change so DB cache is invalidated.
+        return $"v3-ch-suffix|{llFunctionId:N}|{filePart}|sqlite-macros";
     }
 
     private async Task<LlTestRunResult> FinishAsync(

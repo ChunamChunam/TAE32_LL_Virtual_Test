@@ -21,6 +21,18 @@ public sealed class ClangCompilerService : ICompilerService
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
     private readonly ISdkProjectService _projects;
     private static readonly SemaphoreSlim EmbedLock = new(1, 1);
+
+    /// <summary>
+    /// Concurrent clang processes: use all logical CPUs.
+    /// Large batches still queue — never launch one clang per case.
+    /// </summary>
+    public static readonly int MaxConcurrentClangCompiles = ResolveCpuParallelism();
+
+    private static readonly SemaphoreSlim CompileGate = new(MaxConcurrentClangCompiles, MaxConcurrentClangCompiles);
+
+    /// <summary>Map logical CPU count → full worker count (no reserve).</summary>
+    public static int ResolveCpuParallelism()
+        => Math.Max(1, Environment.ProcessorCount);
     private static readonly object EnvCacheLock = new();
     private static Guid? _envCacheProjectId;
     private static CompilerEnvironmentInfo? _envCache;
@@ -77,17 +89,19 @@ public sealed class ClangCompilerService : ICompilerService
         }
 
         var layout = Core.Sdk.SdkSeriesLayout.Discover(project.SdkRootPath);
-        var seriesDefine = layout?.ChipModel ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel;
+        var seriesDefine = layout?.ChipModel;
+        if (string.IsNullOrWhiteSpace(seriesDefine))
+            missing.Add("芯片系列宏（未能从当前 SDK 识别 tae32* 布局；请确认所选芯片对应的 SDK 根目录）");
+
         var defines = SplitCsv(profile.ExtraDefines);
-        // Stale DB default ExtraDefines=TAE32G58xx must not stick when the active SDK is another series.
-        if (defines.Count == 0
-            || (defines.Count == 1
-                && defines[0].Equals(Core.Sdk.SdkSeriesLayout.FallbackChipModel, StringComparison.OrdinalIgnoreCase)
-                && !seriesDefine.Equals(Core.Sdk.SdkSeriesLayout.FallbackChipModel, StringComparison.OrdinalIgnoreCase)))
-        {
-            defines = new List<string> { seriesDefine };
-        }
-        else if (!defines.Any(d => d.Equals(seriesDefine, StringComparison.OrdinalIgnoreCase)))
+        // Always bind compile defines to the active SDK series — never keep a stale TAE32G58xx
+        // (or any other series) when the selected chip/SDK is different.
+        defines.RemoveAll(d =>
+            Core.Sdk.SdkSeriesLayout.IsSeriesDefine(d)
+            && (string.IsNullOrWhiteSpace(seriesDefine)
+                || !SeriesDefineToken(d).Equals(seriesDefine, StringComparison.OrdinalIgnoreCase)));
+        if (!string.IsNullOrWhiteSpace(seriesDefine)
+            && !defines.Any(d => SeriesDefineToken(d).Equals(seriesDefine, StringComparison.OrdinalIgnoreCase)))
         {
             defines.Insert(0, seriesDefine);
         }
@@ -341,6 +355,28 @@ public sealed class ClangCompilerService : ICompilerService
             };
         }
 
+        // Queue: at most MaxConcurrentClangCompiles clang.exe at once (200+ cases wait in line).
+        await CompileGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await CompileHarnessCoreAsync(
+                sdkProjectId, harnessCPath, outputDllPath, env, extraDefines, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            CompileGate.Release();
+        }
+    }
+
+    private async Task<CompileJobResult> CompileHarnessCoreAsync(
+        Guid sdkProjectId,
+        string harnessCPath,
+        string outputDllPath,
+        CompilerEnvironmentInfo env,
+        IReadOnlyList<string>? extraDefines,
+        CancellationToken cancellationToken)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(outputDllPath)!);
 
         await using var dbForRoot = await _dbFactory.CreateDbContextAsync(cancellationToken);
@@ -353,11 +389,12 @@ public sealed class ClangCompilerService : ICompilerService
             : Core.Sdk.SdkSeriesLayout.Discover(sdkRootForDefines);
         var hostDefines = new List<string>
         {
-            compileLayout?.ChipModel ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel,
             "TMR6=1",
             "__GNUC__=4",
             "__STDC__=1"
         };
+        if (!string.IsNullOrWhiteSpace(compileLayout?.ChipModel))
+            hostDefines.Insert(0, compileLayout.ChipModel);
         var defineArgs = new StringBuilder();
         foreach (var d in hostDefines
                      .Concat(env.Defines)
@@ -509,8 +546,8 @@ public sealed class ClangCompilerService : ICompilerService
             .Where(p => p.Id == sdkProjectId)
             .Select(p => p.SdkRootPath)
             .FirstOrDefaultAsync(ct);
-        var defaultDefine = Core.Sdk.SdkSeriesLayout.Discover(sdkRoot ?? "")?.ChipModel
-                            ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel;
+        // Leave ExtraDefines empty — CheckEnvironmentAsync fills the active SDK series at use time.
+        var defaultDefine = Core.Sdk.SdkSeriesLayout.Discover(sdkRoot ?? "")?.ChipModel ?? string.Empty;
         profile = new LlCompilerProfile
         {
             SdkProjectId = sdkProjectId,
@@ -621,8 +658,14 @@ public sealed class ClangCompilerService : ICompilerService
             // ignore
         }
 
-        var family = layout?.FamilyId ?? Core.Sdk.SdkSeriesLayout.FallbackFamilyId;
-        var deviceName = layout?.DeviceHeaderFileName ?? Core.Sdk.SdkSeriesLayout.FallbackFamilyId + ".h";
+        if (layout is null)
+        {
+            missing.Add("tae32* series layout (未能从当前 SDK 识别芯片系列)");
+            return includes;
+        }
+
+        var family = layout.FamilyId;
+        var deviceName = layout.DeviceHeaderFileName;
         var llGlobHint = family + "_ll_*.h";
         if (!includes.Any(p => File.Exists(Path.Combine(p, family + "_ll_gpio.h"))
                                || File.Exists(Path.Combine(p, family + "_ll.h"))
@@ -631,6 +674,13 @@ public sealed class ClangCompilerService : ICompilerService
         if (!includes.Any(p => File.Exists(Path.Combine(p, family + ".h"))))
             missing.Add(deviceName);
         return includes;
+    }
+
+    private static string SeriesDefineToken(string define)
+    {
+        var token = define.Trim();
+        var eq = token.IndexOf('=');
+        return eq > 0 ? token[..eq].Trim() : token;
     }
 
     /// <summary>

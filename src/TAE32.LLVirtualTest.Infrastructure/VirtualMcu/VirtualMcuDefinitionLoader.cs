@@ -22,8 +22,8 @@ internal static class VirtualMcuDefinitionLoader
 
         var chip = await chipQuery.FirstOrDefaultAsync(cancellationToken);
         var chipModel = chip?.ModelName
-                        ?? options.ChipModelName
-                        ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel;
+                        ?? Core.Sdk.SdkSeriesLayout.NormalizeChipModel(options.ChipModelName)
+                        ?? options.ChipModelName;
 
         var regQuery = db.RegisterDefinitions.AsNoTracking()
             .Include(r => r.Fields)
@@ -62,13 +62,12 @@ internal static class VirtualMcuDefinitionLoader
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
-        if (string.IsNullOrWhiteSpace(chip?.ModelName)
-            && string.IsNullOrWhiteSpace(options.ChipModelName)
-            && !string.IsNullOrWhiteSpace(sdkRoot))
-        {
-            chipModel = Core.Sdk.SdkSeriesLayout.Discover(sdkRoot)?.ChipModel
-                        ?? Core.Sdk.SdkSeriesLayout.FallbackChipModel;
-        }
+        if (string.IsNullOrWhiteSpace(chipModel) && !string.IsNullOrWhiteSpace(sdkRoot))
+            chipModel = Core.Sdk.SdkSeriesLayout.ResolveChipModel(sdkRoot);
+
+        if (string.IsNullOrWhiteSpace(chipModel))
+            throw new InvalidOperationException(
+                "无法载入虚拟 MCU：未解析到所选芯片型号。请先在芯片管理确认，或重新扫描导入 SDK。");
 
         var chipAddresses = ChipHeaderAddressCatalog.TryLoad(sdkRoot);
 

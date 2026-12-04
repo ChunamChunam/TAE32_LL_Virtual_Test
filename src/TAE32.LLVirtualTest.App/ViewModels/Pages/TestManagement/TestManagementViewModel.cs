@@ -12,6 +12,7 @@ using TAE32.LLVirtualTest.Core.Entities;
 using TAE32.LLVirtualTest.Core.LlParse;
 using TAE32.LLVirtualTest.Infrastructure.Sdk;
 using TAE32.LLVirtualTest.Infrastructure.AppShell;
+using TAE32.LLVirtualTest.Infrastructure.TestEngine;
 
 namespace TAE32.LLVirtualTest.App.ViewModels.Pages;
 
@@ -335,6 +336,26 @@ public partial class TestManagementViewModel : ObservableObject
         return _chipIdsByModel.TryGetValue(PlanChip.Trim(), out var id) ? id : null;
     }
 
+    /// <summary>SDK project for the plan's selected chip (not the globally-active project alone).</summary>
+    private Guid? ResolvePlanSdkProjectId()
+    {
+        if (!string.IsNullOrWhiteSpace(PlanChip)
+            && _chipSdkProjectByModel.TryGetValue(PlanChip.Trim(), out var sid))
+            return sid;
+        return ActiveProjectId;
+    }
+
+    /// <summary>Switch working SDK to the chip selected in the test plan.</summary>
+    private async Task EnsureActiveProjectMatchesPlanChipAsync()
+    {
+        var sid = ResolvePlanSdkProjectId();
+        if (sid is not Guid target || ActiveProjectId == target)
+            return;
+
+        await _projects.SetCurrentAsync(target);
+        ActiveProjectId = target;
+    }
+
     /// <summary>按当前「芯片型号」刷新外设范围，排除其它型号外设。</summary>
     private async Task ReloadPeripheralFiltersForPlanChipAsync()
     {
@@ -386,6 +407,15 @@ public partial class TestManagementViewModel : ObservableObject
 
     private async Task ReloadPeripheralFiltersThenReadinessAsync()
     {
+        try
+        {
+            await EnsureActiveProjectMatchesPlanChipAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"切换芯片 SDK 失败：{ex.Message}";
+        }
+
         await ReloadPeripheralFiltersForPlanChipAsync();
         await RefreshPlanReadinessAsync();
     }
@@ -741,7 +771,22 @@ public partial class TestManagementViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRunPlan))]
     private async Task RunPlanAsync()
     {
-        if (ActiveProjectId is not Guid pid) return;
+        try
+        {
+            await EnsureActiveProjectMatchesPlanChipAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"切换芯片 SDK 失败：{ex.Message}";
+            MessageDialog.Show("无法生成/执行", $"所选芯片未能切换到对应 SDK：\n{ex.Message}");
+            return;
+        }
+
+        if (ResolvePlanSdkProjectId() is not Guid pid)
+        {
+            StatusText = "请先选择芯片型号（或其对应 SDK）";
+            return;
+        }
 
         // Re-check immediately before generate — panel may be stale after navigating away.
         await RefreshPlanReadinessAsync();
@@ -786,7 +831,7 @@ public partial class TestManagementViewModel : ObservableObject
         BeginBusyProcess("生成并按计划执行");
         AppendBusyStep("Prepare", "保存测试计划…");
         BusyOverlayText = "正在保存测试计划…";
-        BusyStageText = "① 保存计划";
+        BusyStageText = "保存计划";
         try
         {
             var plan = await SavePlanInnerAsync();
@@ -797,38 +842,53 @@ public partial class TestManagementViewModel : ObservableObject
                 return;
             }
 
-            AppendBusyStep("Prepare", $"计划已保存：{plan.Name}");
+            AppendBusyStep("Prepare", $"计划已保存：{plan.Name}（芯片 SDK 已对齐）");
 
             var periFilter = NormalizePeripheralFilter(plan.PeripheralFilter ?? PlanPeripheral);
             var targets = IsAllPeripherals(periFilter)
                 ? PeripheralFilters.Where(p => !IsAllPeripherals(p) && !string.IsNullOrWhiteSpace(p)).ToList()
                 : new List<string> { periFilter! };
 
-            var generatedCount = 0;
-            var i = 0;
-            BusyStageText = "② 生成用例";
-            foreach (var peri in targets)
-            {
-                i++;
-                BusyOverlayText = IsAllPeripherals(periFilter)
-                    ? $"正在生成用例：{peri}（{i}/{targets.Count}）…"
-                    : $"正在生成用例：{peri}…";
-                StatusText = BusyOverlayText;
-                AppendBusyStep("Generate", BusyOverlayText);
-                await Task.Yield();
+            var generatedCountBox = new int[1];
+            BusyStageText = "生成用例（并行）";
+            // Peripheral-level parallelism only; per-peripheral function gen is also capped (≤4).
+            var genDop = Math.Min(
+                ClangCompilerService.ResolveCpuParallelism(),
+                Math.Max(1, targets.Count));
+            AppendBusyStep("Generate",
+                targets.Count == 1
+                    ? $"并行生成外设 {targets[0]}…"
+                    : $"并行生成 {targets.Count} 个外设（{genDop} 线程）…");
 
-                // Generation parses LL bodies — keep off UI thread so Cancel/overlay stay responsive.
-                var periLocal = peri;
-                var (_, saved) = await Task.Run(
-                        () => _engine.GenerateAndSaveForPeripheralAsync(pid, periLocal))
-                    .ConfigureAwait(true);
-                generatedCount += saved;
-                AppendBusyStep("Generate", $"外设 {periLocal} 生成 {saved} 条用例");
-            }
+            var syncCtx = SynchronizationContext.Current;
+            await Parallel.ForEachAsync(
+                targets,
+                new ParallelOptions { MaxDegreeOfParallelism = genDop },
+                async (periLocal, ct) =>
+                {
+                    void Ui(Action a)
+                    {
+                        if (syncCtx is null) a();
+                        else syncCtx.Post(_ => a(), null);
+                    }
 
-            BusyOverlayText = $"已生成 {generatedCount} 条用例，正在批量执行（不限制条数）…";
+                    Ui(() =>
+                    {
+                        BusyOverlayText = $"正在生成用例：{periLocal}…";
+                        StatusText = BusyOverlayText;
+                    });
+
+                    var (_, saved) = await _engine
+                        .GenerateAndSaveForPeripheralAsync(pid, periLocal, cancellationToken: ct)
+                        .ConfigureAwait(false);
+                    Interlocked.Add(ref generatedCountBox[0], saved);
+                    Ui(() => AppendBusyStep("Generate", $"外设 {periLocal} 生成 {saved} 条用例"));
+                }).ConfigureAwait(true);
+            var generatedCount = generatedCountBox[0];
+
+            BusyOverlayText = $"已生成 {generatedCount} 条用例，正在并行批量执行…";
             StatusText = BusyOverlayText;
-            AppendBusyStep("Generate", $"生成合计 {generatedCount} 条，进入批量执行");
+            AppendBusyStep("Generate", $"生成合计 {generatedCount} 条，进入并行批量执行");
             await ReloadCasesAsync();
 
             await RunBatchInternalAsync(new TestBatchRunRequest
@@ -836,7 +896,9 @@ public partial class TestManagementViewModel : ObservableObject
                 SdkProjectId = pid,
                 TestPlanId = plan.Id,
                 ScopeKind = "Plan",
-                ScopeValue = IsAllPeripherals(periFilter) ? "(全部)" : periFilter
+                ScopeValue = IsAllPeripherals(periFilter) ? "(全部)" : periFilter,
+                ChipModelName = string.IsNullOrWhiteSpace(PlanChip) ? plan.ChipModelName : PlanChip.Trim(),
+                ChipId = ResolveSelectedChipId() ?? plan.ChipId
             }, manageBusyFlag: false);
 
             await ReloadPlansAsync();
@@ -894,7 +956,8 @@ public partial class TestManagementViewModel : ObservableObject
 
     private async Task<TestPlan?> SavePlanInnerAsync()
     {
-        if (ActiveProjectId is not Guid pid || string.IsNullOrWhiteSpace(PlanName)) return null;
+        await EnsureActiveProjectMatchesPlanChipAsync();
+        if (ResolvePlanSdkProjectId() is not Guid pid || string.IsNullOrWhiteSpace(PlanName)) return null;
         var entity = await _plans.UpsertAsync(new TestPlanEditModel
         {
             Id = SelectedPlan?.Id,
@@ -1593,7 +1656,7 @@ public partial class TestManagementViewModel : ObservableObject
             BusyOverlayText = "正在批量执行（虚拟 MCU）…";
         }
 
-        BusyStageText = "③ 批量执行";
+        BusyStageText = "批量执行";
         BusyProgressIndeterminate = false;
         ProgressPercent = 0;
         _batchCts = new CancellationTokenSource();
@@ -1622,11 +1685,11 @@ public partial class TestManagementViewModel : ObservableObject
                 : p.Message;
             BusyStageText = p.Stage switch
             {
-                "LoadMcu" => "③-1 装载虚拟 MCU",
-                "WarmupMacros" => "③-2 预热宏目录",
-                "RunCase" => "③-3 逐条执行用例",
-                "CaseDone" => "③-3 逐条执行用例",
-                "Finish" => "④ 汇总结果",
+                "LoadMcu" => "装载虚拟 MCU",
+                "WarmupMacros" => "预热宏目录",
+                "RunCase" => "逐条执行用例",
+                "CaseDone" => "逐条执行用例",
+                "Finish" => "汇总结果",
                 _ => BusyStageText
             };
         }
@@ -2064,7 +2127,7 @@ public partial class TestManagementViewModel : ObservableObject
         var periLabel = IsAllPeripherals(periFilter) ? "全部外设" : periFilter!;
         var chipLabel = string.IsNullOrWhiteSpace(PlanChip) ? "（未选）" : PlanChip.Trim();
 
-        if (ActiveProjectId is not Guid pid)
+        if (ResolvePlanSdkProjectId() is not Guid pid)
         {
             PlanReadinessItems.Add(new PlanReadinessItem(
                 "SDK 项目",

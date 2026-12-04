@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TAE32.LLVirtualTest.Core.Entities;
 using TAE32.LLVirtualTest.Infrastructure.Data;
+using TAE32.LLVirtualTest.Infrastructure.TestEngine;
 
 namespace TAE32.LLVirtualTest.Infrastructure.TestManagement;
 
@@ -48,6 +50,17 @@ public sealed class TestBatchService : ITestBatchService
         try { env = await _compiler.CheckEnvironmentAsync(request.SdkProjectId, cancellationToken: cancellationToken); } catch { /* optional */ }
 
         var batchId = Guid.NewGuid();
+        var batchChip = !string.IsNullOrWhiteSpace(request.ChipModelName)
+            ? request.ChipModelName.Trim()
+            : request.ScopeKind == "Chip" ? request.ScopeValue : null;
+        if (string.IsNullOrWhiteSpace(batchChip) && request.TestPlanId is Guid planIdForChip)
+        {
+            batchChip = await db.TestPlans.AsNoTracking()
+                .Where(p => p.Id == planIdForChip)
+                .Select(p => p.ChipModelName)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         var batch = new TestBatchRun
         {
             Id = batchId,
@@ -60,7 +73,7 @@ public sealed class TestBatchService : ITestBatchService
             ToolVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "dev",
             CompilerVersion = env?.ClangVersion,
             SdkVersion = project.Version,
-            ChipModelName = request.ScopeKind == "Chip" ? request.ScopeValue : null,
+            ChipModelName = batchChip,
             TotalCount = caseIds.Count,
             LogDirectory = Path.Combine(_logRoot, "batches", batchId.ToString("N")),
             StartedAtUtc = DateTime.UtcNow
@@ -96,9 +109,11 @@ public sealed class TestBatchService : ITestBatchService
         db.TestBatchRuns.Add(batch);
         await db.SaveChangesAsync(cancellationToken);
 
-        var runIds = new List<Guid>();
+        var runIds = new ConcurrentBag<Guid>();
         var completed = 0;
-        Guid? sharedMcuId = null;
+        var mcuPool = new ConcurrentBag<Guid>();
+        var batchGate = new object();
+        var logGate = new object();
         try
         {
             if (caseIds.Count > 0)
@@ -107,6 +122,13 @@ public sealed class TestBatchService : ITestBatchService
                     .Where(x => x.Id == caseIds[0])
                     .Select(x => new { x.SdkProjectId, x.ChipId, x.ChipModelName })
                     .FirstAsync(cancellationToken);
+
+                var chipId = request.ChipId ?? firstMeta.ChipId;
+                var chipModel = !string.IsNullOrWhiteSpace(request.ChipModelName)
+                    ? request.ChipModelName.Trim()
+                    : firstMeta.ChipModelName ?? batchChip;
+
+                var degree = ResolveParallelism(request.MaxDegreeOfParallelism, caseIds.Count);
                 progress?.Report(new TestBatchProgress
                 {
                     BatchRunId = batch.Id,
@@ -114,18 +136,24 @@ public sealed class TestBatchService : ITestBatchService
                     Completed = 0,
                     CurrentCaseName = string.Empty,
                     Stage = "LoadMcu",
-                    Message = $"① 装载共享虚拟 MCU（寄存器全量一次，共 {caseIds.Count} 条）…"
+                    Message = degree <= 1
+                        ? $"装载虚拟 MCU（所选芯片 {chipModel ?? "—"}，共 {caseIds.Count} 条排队）…"
+                        : $"装载 MCU 池 ×{degree}（同时最多 {degree} 路编译/执行，共 {caseIds.Count} 条排队；芯片 {chipModel ?? "—"}）…"
                 });
-                var shared = await _mcu.CreateAsync(new VirtualMcuCreateOptions
+
+                for (var w = 0; w < degree; w++)
                 {
-                    SdkProjectId = firstMeta.SdkProjectId,
-                    ChipId = firstMeta.ChipId,
-                    ChipModelName = firstMeta.ChipModelName,
-                    DisplayName = $"BATCH-{batch.Id.ToString()[..8]}",
-                    ProtectUnmappedBitsAsReserved = false
-                }, cancellationToken).ConfigureAwait(false);
-                await _mcu.InitializeAsync(shared.Id, cancellationToken).ConfigureAwait(false);
-                sharedMcuId = shared.Id;
+                    var shared = await _mcu.CreateAsync(new VirtualMcuCreateOptions
+                    {
+                        SdkProjectId = firstMeta.SdkProjectId,
+                        ChipId = chipId,
+                        ChipModelName = chipModel,
+                        DisplayName = $"BATCH-{batch.Id.ToString()[..8]}-W{w}",
+                        ProtectUnmappedBitsAsReserved = false
+                    }, cancellationToken).ConfigureAwait(false);
+                    await _mcu.InitializeAsync(shared.Id, cancellationToken).ConfigureAwait(false);
+                    mcuPool.Add(shared.Id);
+                }
 
                 progress?.Report(new TestBatchProgress
                 {
@@ -134,11 +162,16 @@ public sealed class TestBatchService : ITestBatchService
                     Completed = 0,
                     CurrentCaseName = string.Empty,
                     Stage = "WarmupMacros",
-                    Message = "② 预热静态分析宏目录（SQLite RegisterMacroReferences）…"
+                    Message = "预热静态分析宏目录（SQLite RegisterMacroReferences）…"
                 });
                 await TAE32.LLVirtualTest.Infrastructure.TestEngine.SdkMacroSemanticCatalog
                     .TryLoadFromDbAsync(_dbFactory, request.SdkProjectId, cancellationToken)
                     .ConfigureAwait(false);
+
+                var nameMap = await db.LlTestCases.AsNoTracking()
+                    .Where(x => caseIds.Contains(x.Id))
+                    .Select(x => new { x.Id, x.Name })
+                    .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
 
                 progress?.Report(new TestBatchProgress
                 {
@@ -147,80 +180,102 @@ public sealed class TestBatchService : ITestBatchService
                     Completed = 0,
                     CurrentCaseName = string.Empty,
                     Stage = "RunCase",
-                    Message = $"③ 开始逐条执行用例（共享虚拟 MCU，共 {caseIds.Count} 条）"
-                });
-            }
-
-            foreach (var caseId in caseIds)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var caseName = await db.LlTestCases.AsNoTracking()
-                    .Where(x => x.Id == caseId).Select(x => x.Name).FirstOrDefaultAsync(cancellationToken) ?? caseId.ToString();
-                // Show 1-based current index so UI is not stuck at "0/N" during the first long compile.
-                var current = completed + 1;
-                progress?.Report(new TestBatchProgress
-                {
-                    BatchRunId = batch.Id,
-                    Total = caseIds.Count,
-                    Completed = completed,
-                    CurrentCaseName = caseName,
-                    Stage = "RunCase",
-                    Message = $"③ 执行 {current}/{caseIds.Count}：{caseName}"
+                    Message = degree <= 1
+                        ? $"开始执行用例（芯片 {chipModel ?? "—"}，共 {caseIds.Count} 条）"
+                        : $"小批量并行执行（同时 ≤{degree} 路 clang，其余排队；芯片 {chipModel ?? "—"}，共 {caseIds.Count} 条）"
                 });
 
-                cancellationToken.ThrowIfCancellationRequested();
-                var mcuId = sharedMcuId;
-                // Forward per-case engine steps (compile / native / assert) into batch progress.
-                // UI 可截断；落盘 process.log 保留完整行。
-                var caseLog = new Progress<string>(msg =>
+                void AppendProcessLogSafe(string? message)
                 {
-                    if (string.IsNullOrWhiteSpace(msg)) return;
-                    foreach (var line in msg.Replace("\r\n", "\n").Split('\n'))
+                    lock (logGate) AppendProcessLog(message);
+                }
+
+                await Parallel.ForEachAsync(
+                    caseIds,
+                    new ParallelOptions
                     {
-                        var full = line.TrimEnd();
-                        if (string.IsNullOrWhiteSpace(full)) continue;
-                        AppendProcessLog($"　　· {full}");
-                        var t = full.Trim();
-                        if (t.Length > 180) t = t[..177] + "…";
-                        uiProgress?.Report(new TestBatchProgress
-                        {
-                            BatchRunId = batch.Id,
-                            Total = caseIds.Count,
-                            Completed = completed,
-                            CurrentCaseName = caseName,
-                            Stage = "CaseDetail",
-                            Message = $"　　· {t}"
-                        });
-                    }
-                });
-                var result = await Task.Run(
-                        () => _engine.RunCaseAsync(
-                            new LlTestRunRequest
-                            {
-                                TestCaseId = caseId,
-                                ExistingVirtualMcuId = mcuId,
-                                DestroyVirtualMcuOnComplete = false
-                            },
-                            caseLog,
-                            cancellationToken),
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                runIds.Add(result.RunId);
-                completed++;
-                ApplyStatus(batch, result.Status, result.CompileSucceeded);
-                await WriteCaseLogFileAsync(batch.LogDirectory!, current, caseName, result, cancellationToken)
-                    .ConfigureAwait(false);
+                        MaxDegreeOfParallelism = degree,
+                        CancellationToken = cancellationToken
+                    },
+                    async (caseId, ct) =>
+                    {
+                        var caseName = nameMap.TryGetValue(caseId, out var n) && !string.IsNullOrWhiteSpace(n)
+                            ? n!
+                            : caseId.ToString();
 
-                progress?.Report(new TestBatchProgress
-                {
-                    BatchRunId = batch.Id,
-                    Total = caseIds.Count,
-                    Completed = completed,
-                    CurrentCaseName = caseName,
-                    Stage = "CaseDone",
-                    CaseStatus = result.Status.ToString(),
-                    Message = $"　└ 完成 {completed}/{caseIds.Count}：{caseName} → {result.Status}"
-                });
+                        if (!mcuPool.TryTake(out var mcuId))
+                            throw new InvalidOperationException("虚拟 MCU 池耗尽");
+
+                        try
+                        {
+                            var doneBefore = Volatile.Read(ref completed);
+                            progress?.Report(new TestBatchProgress
+                            {
+                                BatchRunId = batch.Id,
+                                Total = caseIds.Count,
+                                Completed = doneBefore,
+                                CurrentCaseName = caseName,
+                                Stage = "RunCase",
+                                Message = $"执行：{caseName}"
+                            });
+
+                            var caseLog = new Progress<string>(msg =>
+                            {
+                                if (string.IsNullOrWhiteSpace(msg)) return;
+                                foreach (var line in msg.Replace("\r\n", "\n").Split('\n'))
+                                {
+                                    var full = line.TrimEnd();
+                                    if (string.IsNullOrWhiteSpace(full)) continue;
+                                    AppendProcessLogSafe($"　　· [{caseName}] {full}");
+                                    var t = full.Trim();
+                                    if (t.Length > 160) t = t[..157] + "…";
+                                    uiProgress?.Report(new TestBatchProgress
+                                    {
+                                        BatchRunId = batch.Id,
+                                        Total = caseIds.Count,
+                                        Completed = Volatile.Read(ref completed),
+                                        CurrentCaseName = caseName,
+                                        Stage = "CaseDetail",
+                                        Message = $"　　· {t}"
+                                    });
+                                }
+                            });
+
+                            var result = await _engine.RunCaseAsync(
+                                new LlTestRunRequest
+                                {
+                                    TestCaseId = caseId,
+                                    ExistingVirtualMcuId = mcuId,
+                                    DestroyVirtualMcuOnComplete = false
+                                },
+                                caseLog,
+                                ct).ConfigureAwait(false);
+
+                            runIds.Add(result.RunId);
+                            var finished = Interlocked.Increment(ref completed);
+                            lock (batchGate)
+                                ApplyStatus(batch, result.Status, result.CompileSucceeded);
+
+                            await WriteCaseLogFileAsync(
+                                    batch.LogDirectory!, finished, caseName, result, ct)
+                                .ConfigureAwait(false);
+
+                            progress?.Report(new TestBatchProgress
+                            {
+                                BatchRunId = batch.Id,
+                                Total = caseIds.Count,
+                                Completed = finished,
+                                CurrentCaseName = caseName,
+                                Stage = "CaseDone",
+                                CaseStatus = result.Status.ToString(),
+                                Message = $"　└ 完成 {finished}/{caseIds.Count}：{caseName} → {result.Status}"
+                            });
+                        }
+                        finally
+                        {
+                            mcuPool.Add(mcuId);
+                        }
+                    }).ConfigureAwait(false);
             }
 
             batch.Status = "Completed";
@@ -230,7 +285,7 @@ public sealed class TestBatchService : ITestBatchService
                 Total = caseIds.Count,
                 Completed = completed,
                 Stage = "Finish",
-                Message = $"④ 汇总：通过 {batch.PassedCount}，失败 {batch.FailedCount}，错误 {batch.ErrorCount}，编译失败 {batch.CompileFailCount}"
+                Message = $"汇总：通过 {batch.PassedCount}，失败 {batch.FailedCount}，错误 {batch.ErrorCount}，编译失败 {batch.CompileFailCount}"
             });
         }
         catch (OperationCanceledException)
@@ -243,7 +298,7 @@ public sealed class TestBatchService : ITestBatchService
                 Total = caseIds.Count,
                 Completed = completed,
                 Stage = "Finish",
-                Message = $"④ 已取消：已完成 {completed}/{caseIds.Count}"
+                Message = $"已取消：已完成 {completed}/{caseIds.Count}"
             });
         }
         catch (Exception ex)
@@ -256,24 +311,25 @@ public sealed class TestBatchService : ITestBatchService
                 Total = caseIds.Count,
                 Completed = completed,
                 Stage = "Finish",
-                Message = $"④ 批次异常：{ex.Message}"
+                Message = $"批次异常：{ex.Message}"
             });
         }
         finally
         {
-            if (sharedMcuId is Guid mid)
+            while (mcuPool.TryTake(out var mid))
             {
                 try { await _mcu.DestroyAsync(mid, CancellationToken.None).ConfigureAwait(false); }
                 catch { /* ignore */ }
             }
         }
 
-        batch.CaseRunIdsJson = JsonSerializer.Serialize(runIds);
+        var runIdList = runIds.ToList();
+        batch.CaseRunIdsJson = JsonSerializer.Serialize(runIdList);
         batch.FinishedAtUtc = DateTime.UtcNow;
-        if (runIds.Count > 0)
+        if (runIdList.Count > 0)
         {
             var durations = await db.LlTestRuns.AsNoTracking()
-                .Where(x => runIds.Contains(x.Id))
+                .Where(x => runIdList.Contains(x.Id))
                 .Select(x => x.DurationMs)
                 .ToListAsync(cancellationToken);
             batch.AverageDurationMs = durations.Count == 0 ? 0 : durations.Average();
@@ -290,7 +346,7 @@ public sealed class TestBatchService : ITestBatchService
                 cancellationToken);
             await File.WriteAllTextAsync(
                 Path.Combine(batch.LogDirectory!, "summary.txt"),
-                BuildBatchSummary(batch, runIds),
+                BuildBatchSummary(batch, runIdList),
                 cancellationToken);
         }
         catch { /* ignore IO */ }
@@ -520,9 +576,24 @@ public sealed class TestBatchService : ITestBatchService
                 {
                     q = q.Where(c => c.PeripheralName == peri);
                 }
-                // Do NOT filter by plan.ChipModelName here: UI/series labels (e.g. TAE32G58xx)
-                // often differ from case ChipModelName (e.g. TAE32F561x_LL_Driver). SdkProjectId
-                // already scopes the query; a strict chip equality made batches complete with 0 cases.
+                // Prefer selected chip when cases are tagged; SdkProjectId already scopes the SDK.
+                // Soft match: exact model OR same family stem (TAE32F561x vs TAE32F561x_LL_Driver).
+                var chipHint = !string.IsNullOrWhiteSpace(request.ChipModelName)
+                    ? request.ChipModelName
+                    : plan.ChipModelName;
+                if (!string.IsNullOrWhiteSpace(chipHint))
+                {
+                    var fam = Core.Sdk.SdkSeriesLayout.ToFamilyId(chipHint);
+                    if (!string.IsNullOrWhiteSpace(fam))
+                    {
+                        var tagged = await q.Where(c => c.ChipModelName != null).Select(c => c.ChipModelName!).Distinct().ToListAsync(ct);
+                        var matchingLabels = tagged
+                            .Where(t => Core.Sdk.SdkSeriesLayout.ToFamilyId(t) == fam)
+                            .ToList();
+                        if (matchingLabels.Count > 0)
+                            q = q.Where(c => c.ChipModelName != null && matchingLabels.Contains(c.ChipModelName));
+                    }
+                }
                 if (!string.IsNullOrWhiteSpace(plan.FunctionFilter))
                     q = q.Where(c => c.FunctionName.Contains(plan.FunctionFilter));
                 break;
@@ -535,6 +606,21 @@ public sealed class TestBatchService : ITestBatchService
         }
 
         return await q.OrderBy(c => c.Name).Select(c => c.Id).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Concurrent case workers — CPU-sized, shared with clang compile gate.
+    /// </summary>
+    public static readonly int MaxConcurrentCaseWorkers = ClangCompilerService.MaxConcurrentClangCompiles;
+
+    /// <summary>Auto DOP from CPU; never exceeds case count or clang gate.</summary>
+    internal static int ResolveParallelism(int? requested, int caseCount)
+    {
+        if (caseCount <= 1) return 1;
+        var cap = MaxConcurrentCaseWorkers;
+        if (requested is int explicitDop && explicitDop > 0)
+            return Math.Min(Math.Min(explicitDop, cap), caseCount);
+        return Math.Min(ClangCompilerService.ResolveCpuParallelism(), caseCount);
     }
 
     private static void ApplyStatus(TestBatchRun batch, LlTestRunStatus status, bool compileSucceeded)

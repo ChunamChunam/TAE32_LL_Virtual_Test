@@ -8,7 +8,7 @@ namespace TAE32.LLVirtualTest.Infrastructure.VirtualMcu;
 
 /// <summary>
 /// Live map of peripheral BASE + register offsets parsed from authoritative chip headers
-/// (<c>tae32*_chip.h</c> / <c>tae32*_chip_struct.h</c> / <c>tae32*.h</c>; fallback G58xx).
+/// (<c>tae32*_chip.h</c> / <c>tae32*_chip_struct.h</c> / <c>tae32*.h</c> for the discovered series).
 /// Absolute address = BASE + member offset; overrides stale DB AbsoluteAddress when present.
 /// <para>
 /// Persistence: process memory cache + disk under
@@ -429,7 +429,18 @@ internal sealed class ChipHeaderAddressCatalog
         chipStruct = null;
 
         var layout = Core.Sdk.SdkSeriesLayout.Discover(sdkRoot);
-        var familyId = layout?.FamilyId ?? Core.Sdk.SdkSeriesLayout.FallbackFamilyId;
+        // Bind to the discovered series only — never fall back to another chip family (e.g. G58).
+        var familyId = layout?.FamilyId;
+        if (string.IsNullOrWhiteSpace(familyId))
+        {
+            // Last resort within this SDK tree: any tae32*_chip*.h (still not inventing G58).
+            var anyChip = SafeEnumerateFiles(sdkRoot, "tae32*_chip.h")
+                .FirstOrDefault(h => !h.Contains("ParseBridge", StringComparison.OrdinalIgnoreCase));
+            familyId = Core.Sdk.SdkSeriesLayout.ToFamilyId(Path.GetFileName(anyChip ?? ""));
+            if (string.IsNullOrWhiteSpace(familyId))
+                return false;
+        }
+
         var deviceName = familyId + ".h";
         var chipName = familyId + "_chip.h";
         var chipStructName = familyId + "_chip_struct.h";
@@ -480,9 +491,6 @@ internal sealed class ChipHeaderAddressCatalog
             // ignore
         }
 
-        // G58 legacy layout fallback when discovery did not find Device folders.
-        searchDirs.Add(Path.Combine(sdkRoot, "SDK", "Drivers", "TAE32G58xx_Device", "Inc"));
-        searchDirs.Add(Path.Combine(sdkRoot, "Drivers", "TAE32G58xx_Device", "Inc"));
         searchDirs.Add(sdkRoot);
 
         foreach (var dir in searchDirs.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -499,32 +507,6 @@ internal sealed class ChipHeaderAddressCatalog
         if (chipStruct is null)
             chipStruct = SafeEnumerateFiles(sdkRoot, chipStructName).FirstOrDefault();
 
-        // Absolute last resort: G58 filenames if current family had nothing.
-        if (deviceHeader is null && chipHeader is null && chipStruct is null
-            && !familyId.Equals(Core.Sdk.SdkSeriesLayout.FallbackFamilyId, StringComparison.OrdinalIgnoreCase))
-        {
-            return TryLocateHeadersForFamily(
-                sdkRoot,
-                Core.Sdk.SdkSeriesLayout.FallbackFamilyId,
-                out deviceHeader,
-                out chipHeader,
-                out chipStruct);
-        }
-
-        return deviceHeader is not null || chipHeader is not null || chipStruct is not null;
-    }
-
-    private static bool TryLocateHeadersForFamily(
-        string sdkRoot,
-        string familyId,
-        out string? deviceHeader,
-        out string? chipHeader,
-        out string? chipStruct)
-    {
-        deviceHeader = SafeEnumerateFiles(sdkRoot, familyId + ".h")
-            .FirstOrDefault(h => !h.Contains("ParseBridge", StringComparison.OrdinalIgnoreCase));
-        chipHeader = SafeEnumerateFiles(sdkRoot, familyId + "_chip.h").FirstOrDefault();
-        chipStruct = SafeEnumerateFiles(sdkRoot, familyId + "_chip_struct.h").FirstOrDefault();
         return deviceHeader is not null || chipHeader is not null || chipStruct is not null;
     }
 

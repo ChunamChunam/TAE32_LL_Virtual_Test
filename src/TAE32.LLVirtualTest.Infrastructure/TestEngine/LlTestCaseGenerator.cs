@@ -1234,6 +1234,8 @@ public sealed class LlTestCaseGenerator
                     : 0u;
                 var targetInstance = ResolveNestedInstance(
                     instance, accessPath, channelIndex, bodyMskMacro);
+                member = AlignChArrayFlatMember(
+                    member, instance, targetInstance, accessPath, channelIndex);
 
                 // Write protocol: preload baseline (read-before) → LL write → read-back target bits.
                 // SET: baseline 0 → expect mask set. CLEAR: baseline mask → expect cleared.
@@ -3525,6 +3527,7 @@ public sealed class LlTestCaseGenerator
             ? ResolveRegOffsetIndexedMember(baseMem, ch)
             : ResolveDmaRegOffsetFlatMember(baseMem, leaf, ch);
         var targetInstance = ResolveNestedInstance(instance, accessPath, ch, null);
+        member = AlignChArrayFlatMember(member, instance, targetInstance, accessPath, ch);
         var parameters = CloneParams(baseParams);
         AssignRegOffsetChannelParam(parameters, regIdx, ch);
 
@@ -3870,6 +3873,8 @@ public sealed class LlTestCaseGenerator
             }
 
             expected = mask;
+            // LL may take uint8_t Data while chip Msk is 16-bit (SPI UDRDR): C truncates the arg.
+            expected = ClampExpectedToPayloadIntegerWidth(baseParams, expected, mask);
             detail = writeTrusted
                 ? $"WRITE_REG 先读基线→写→回读 {wMember}；{writePairNote}；期望掩码来自函数名关联的可信源 {mskLabel}"
                 : $"WRITE_REG 先读基线→写→回读 {wMember}；{writePairNote}（值/掩码来自 {mskLabel}）";
@@ -3946,9 +3951,16 @@ public sealed class LlTestCaseGenerator
                     ? 0xFFFFFFFFu
                     : TestHarnessGenerator.ParseUIntExpression(valExpr);
                 mask = 0xFFFFFFFFu;
-                // ClearAllIntrFlags / Clear*: WRITE_REG(INTR, ~0) is W1C — expect cleared, not sticky ones.
+                // ClearAllIntrFlags / Clear*: WRITE_REG(INTR, clearMask) is W1C.
+                // F561 I2C writes 0x00FFFFFC (not ~0); RO sticky bits outside the write stay set.
+                // Assert only the written W1C bits clear — do not require whole register == 0.
                 if (IsClearLike(fn.FunctionName))
                 {
+                    var clearWrite = valExpr.Contains('~', StringComparison.Ordinal)
+                                     || valExpr.Contains("FFFFFFFF", StringComparison.OrdinalIgnoreCase)
+                        ? 0xFFFFFFFFu
+                        : TestHarnessGenerator.ParseUIntExpression(valExpr);
+                    if (clearWrite == 0) clearWrite = 0xFFFFFFFFu;
                     var clearAll = BaseModel(fn);
                     clearAll.Name = $"{fn.FunctionName}/{instance}/{wMember}/clear-check";
                     clearAll.Status = nameof(LlTestCaseStatus.Ready);
@@ -3969,14 +3981,14 @@ public sealed class LlTestCaseGenerator
                             InstanceName = instance,
                             MemberName = wMember,
                             ExpectedHex = "0x0",
-                            ExpectedMask = 0xFFFFFFFFu,
+                            ExpectedMask = clearWrite,
                             RuleSource = LlAssertionRuleSource.FromParseEvidence,
                             RuleSourceDetail =
-                                $"WRITE_REG W1C 全清：预置 0xFFFFFFFF→写→回读 {wMember}==0"
+                                $"WRITE_REG W1C：预置 0xFFFFFFFF→写 0x{clearWrite:X}→回读 ({wMember}&0x{clearWrite:X})==0"
                         },
                         ..DefaultTimeoutAssertions()
                     ];
-                    clearAll.Notes = "写校验：W1C 全标志清除。虚拟环境。";
+                    clearAll.Notes = "写校验：W1C 标志清除（按写入掩码，保留 RO sticky）。虚拟环境。";
                     return clearAll;
                 }
 
@@ -4388,8 +4400,12 @@ public sealed class LlTestCaseGenerator
         // Trusted from function name — keep ADC AWDG2 / PREPARING_START wrong-body detection.
         // Reject cross-peripheral hits and IT/Flag register-role mismatches
         // (EnableIT_CC0 body IER+C0MIE must not bind SR_CC0OIF).
+        // Bare LL_*_Enable/Disable: body wins (I2CEN) — token "Enable" matches every
+        // *_ENABLE_*_Msk and would pick the shortest (PMEN) over the LL body.
         var trusted = await TryResolveTrustedMaskAsync(db, fn, member, ct);
+        var bareEnDis = IsBarePeripheralEnableDisable(fn.FunctionName);
         if (trusted is { Bits: > 0 }
+            && !(bareEnDis && bodyBits != 0)
             && IsMaskPeriCompatible(trusted.Label, fn.PeripheralName, fn.FunctionName)
             && IsTrustedMaskRoleCompatible(fn.FunctionName, member, bodyMskMacro, trusted.Label))
         {
@@ -4403,7 +4419,9 @@ public sealed class LlTestCaseGenerator
         if (bodyBits != 0)
         {
             var skipNote = trusted is { Bits: > 0 }
-                ? $"（已忽略不兼容可信源 {trusted.Label}）"
+                ? bareEnDis
+                    ? $"（裸 Enable/Disable 以函数体为准，已忽略可信源 {trusted.Label}）"
+                    : $"（已忽略不兼容可信源 {trusted.Label}）"
                 : "（未找到函数名关联的 #define/位域；弱可信）";
             return new BitOpMaskResolve(
                 bodyMskMacro, bodyBits, UsedNameCorrelation: false,
@@ -4515,14 +4533,36 @@ public sealed class LlTestCaseGenerator
             .ToListAsync(ct);
         if (fields.Count == 0) return null;
 
-        // Prefer ADC_TypeDef over ADC0_Type duplicates.
+        // Keep same peri family (I2C_* ENABLE must not see SPI LOOP/PMEN scoring noise).
+        var periHint = InferDefaultInstance(fn.PeripheralName, fn.FunctionName ?? "");
+        var periFam = Regex.Replace(periHint ?? "", @"\d+$", "");
+        if (!string.IsNullOrWhiteSpace(periFam))
+        {
+            var periFiltered = fields
+                .Where(f =>
+                {
+                    var s = f.RegisterDefinition!.StructName;
+                    return s.StartsWith(periFam, StringComparison.OrdinalIgnoreCase)
+                           || (!string.IsNullOrWhiteSpace(f.MskMacroName)
+                               && IsMaskPeriCompatible(
+                                   f.MskMacroName, fn.PeripheralName, fn.FunctionName));
+                })
+                .ToList();
+            if (periFiltered.Count > 0)
+                fields = periFiltered;
+        }
+
+        // Prefer ADC_TypeDef over ADC0_Type duplicates; prefer peri-matching structs.
         fields = fields
             .GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderBy(f =>
             {
                 var s = f.RegisterDefinition!.StructName;
-                if (s.EndsWith("_TypeDef", StringComparison.Ordinal)) return 0;
-                return 1;
+                if (!string.IsNullOrWhiteSpace(periFam)
+                    && s.StartsWith(periFam, StringComparison.OrdinalIgnoreCase))
+                    return 0;
+                if (s.EndsWith("_TypeDef", StringComparison.Ordinal)) return 1;
+                return 2;
             }).First())
             .ToList();
 
@@ -4820,6 +4860,14 @@ public sealed class LlTestCaseGenerator
             yield return functionName.Contains("Enable", StringComparison.OrdinalIgnoreCase) ? "ADEN" : "ADDIS";
         }
 
+        // Bare peripheral Enable/Disable → primary enable bit (not mode bits like PMEN).
+        if (Regex.IsMatch(functionName, @"^LL_I2C_(?:Enable|Disable)$", RegexOptions.IgnoreCase))
+            yield return "I2CEN";
+        if (Regex.IsMatch(functionName, @"^LL_SPI_(?:Enable|Disable)$", RegexOptions.IgnoreCase))
+            yield return "SPIEN";
+        if (Regex.IsMatch(functionName, @"^LL_I2C_IsEnabled$", RegexOptions.IgnoreCase))
+            yield return "I2CEN";
+
         var awdMon = Regex.Match(functionName,
             @"AnalogWD(?<n>\d)Monitor(?<kind>Injected|Regular)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -5019,6 +5067,10 @@ public sealed class LlTestCaseGenerator
         var score = 0;
         foreach (var t in tokens)
         {
+            // Verb-only residue matches every *_ENABLE_*_Msk — skip (use I2CEN/SPIEN aliases).
+            if (t.Equals("Enable", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("Disable", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (macro.Contains(t, StringComparison.OrdinalIgnoreCase))
                 score = Math.Max(score, 10 + t.Length);
         }
@@ -5128,8 +5180,118 @@ public sealed class LlTestCaseGenerator
             return results;
         }
 
-        // SetBaudRateHz: div = (PclkHz + BaudRate/2) / BaudRate → BAUD field.
-        if (fn.FunctionName.Contains("SetBaudRateHz", StringComparison.OrdinalIgnoreCase)
+        // I2C SetBaudRate: (PclkFreq+Baud/2)/Baud → SCLHCNT/SCLLCNT via SetClockPeriods.
+        // BaudRate==0 divides by zero in LL — never leave draft params at 0.
+        if (IsUartBaudRateHzApi(fn.FunctionName, set: true)
+            && TryParseUintDefineFromFileCandidates(fn.FilePath, "I2C0_BAUD_SCLHCNT_Msk", out var i2cHMsk)
+            && i2cHMsk != 0
+            && TryParseUintDefineFromFileCandidates(fn.FilePath, "I2C0_BAUD_SCLLCNT_Msk", out var i2cLMsk)
+            && i2cLMsk != 0
+            && liveBody.Contains("SetClockPeriods", StringComparison.Ordinal))
+        {
+            var i2cHPos = TryParseUintDefineFromFileCandidates(
+                fn.FilePath, "I2C0_BAUD_SCLHCNT_Pos", out var i2cHp)
+                ? (int)i2cHp
+                : PosFromMask(i2cHMsk);
+            var i2cLPos = TryParseUintDefineFromFileCandidates(
+                fn.FilePath, "I2C0_BAUD_SCLLCNT_Pos", out var i2cLp)
+                ? (int)i2cLp
+                : PosFromMask(i2cLMsk);
+            const uint i2cPclk = 16000000u;
+            const uint i2cBaud = 100000u;
+            const uint i2cDuty = 50u;
+            // TIMING=0 → GetSpike/Setup/Hold treat 0 as 1 (see LL_I2C_SetBaudRate).
+            const uint spikeLen = 1u, dataSetup = 1u, dataHold = 1u;
+            var baseCycles = (2u * spikeLen) + 8u + dataSetup + dataHold;
+            var totalCycles = (i2cPclk + (i2cBaud / 2u)) / i2cBaud;
+            if (totalCycles <= baseCycles + 1u)
+                totalCycles = baseCycles + 2u;
+            var highLowCycles = totalCycles - baseCycles;
+            var highCnt = (totalCycles * i2cDuty) / 100u;
+            if (highCnt > spikeLen + 4u)
+                highCnt -= spikeLen + 4u;
+            else
+                highCnt = 1u;
+            uint lowCnt;
+            if (highLowCycles > highCnt)
+                lowCnt = highLowCycles - highCnt;
+            else
+            {
+                lowCnt = 1u;
+                highCnt = highLowCycles > 1u ? highLowCycles - 1u : 1u;
+            }
+
+            if (highCnt < 1u) highCnt = 1u;
+            if (lowCnt < 1u) lowCnt = 1u;
+            var baudExpected =
+                (((highCnt - 1u) & 0x3FFu) << i2cHPos)
+                | (((lowCnt - 1u) & 0x3FFu) << i2cLPos);
+            var baudMask = i2cHMsk | i2cLMsk;
+            var i2cParams = CloneParams(baseParams);
+            foreach (var p in i2cParams)
+            {
+                if (p.Type.Contains('*', StringComparison.Ordinal)) continue;
+                if (p.Name.Equals("PclkFreq", StringComparison.OrdinalIgnoreCase)
+                    || p.Name.Equals("PclkHz", StringComparison.OrdinalIgnoreCase)
+                    || p.Name.Equals("Pclk", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.ValueExpression = i2cPclk.ToString();
+                    p.RuleSource = nameof(LlAssertionRuleSource.FromParseEvidence);
+                }
+                else if (p.Name.Equals("BaudRate", StringComparison.OrdinalIgnoreCase)
+                         || p.Name.Equals("Baud", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.ValueExpression = i2cBaud.ToString();
+                    p.RuleSource = nameof(LlAssertionRuleSource.FromParseEvidence);
+                }
+                else if (p.Name.Equals("DutyPercent", StringComparison.OrdinalIgnoreCase)
+                         || p.Name.Equals("Duty", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.ValueExpression = i2cDuty.ToString();
+                    p.RuleSource = nameof(LlAssertionRuleSource.FromParseEvidence);
+                }
+            }
+
+            var i2cBaudModel = BaseModel(fn);
+            i2cBaudModel.Name = $"{fn.FunctionName}/{instance}/BAUD.scl/write-check";
+            i2cBaudModel.Status = nameof(LlTestCaseStatus.Ready);
+            i2cBaudModel.IsAutoGenerated = true;
+            i2cBaudModel.Parameters = i2cParams;
+            i2cBaudModel.InitialRegisters =
+            [
+                new LlTestInitialRegister
+                {
+                    InstanceName = instance, MemberName = "TIMING", ValueHex = "0x0"
+                },
+                new LlTestInitialRegister
+                {
+                    InstanceName = instance, MemberName = "BAUD", ValueHex = "0x0"
+                }
+            ];
+            i2cBaudModel.Assertions =
+            [
+                new LlTestAssertionSpec
+                {
+                    Kind = LlAssertionKind.RegisterValue,
+                    InstanceName = instance,
+                    MemberName = "BAUD",
+                    ExpectedHex = $"0x{baudExpected:X}",
+                    ExpectedMask = baudMask,
+                    RuleSource = LlAssertionRuleSource.FromParseEvidence,
+                    RuleSourceDetail =
+                        $"I2C SetBaudRate Pclk={i2cPclk} Baud={i2cBaud} Duty={i2cDuty} " +
+                        $"→ high={highCnt} low={lowCnt} BAUD=0x{baudExpected:X}"
+                },
+                ..DefaultTimeoutAssertions()
+            ];
+            i2cBaudModel.Notes = "写校验：I2C 波特率→SCLHCNT/SCLLCNT（TIMING=0 默认开销）。虚拟环境。";
+            results.Add(i2cBaudModel);
+            return results;
+        }
+
+        // SetBaudRate / SetBaudRateHz: div = (PclkHz + BaudRate/2) / BaudRate → BAUD field.
+        // Not SetBaudRateDivider (raw divider write).
+        if (IsUartBaudRateHzApi(fn.FunctionName, set: true)
             && TryParseUintDefineFromFileCandidates(fn.FilePath, "UART0_BAUD_BAUD_Msk", out var hzMsk)
             && hzMsk != 0)
         {
@@ -5181,7 +5343,7 @@ public sealed class LlTestCaseGenerator
                     ExpectedMask = hzMsk,
                     RuleSource = LlAssertionRuleSource.FromParseEvidence,
                     RuleSourceDetail =
-                        $"SetBaudRateHz Pclk={pclk} Baud={baud} → div={div} BAUD=0x{hzExpected:X}"
+                        $"SetBaudRate Pclk={pclk} Baud={baud} → div={div} BAUD=0x{hzExpected:X}"
                 },
                 ..DefaultTimeoutAssertions()
             ];
@@ -5621,6 +5783,7 @@ public sealed class LlTestCaseGenerator
             ? channelRaw % Math.Max(1u, arrayBound)
             : 0u;
         var targetInstance = ResolveNestedInstance(instance, accessPath, channelIndex, bodyMskMacro);
+        member = AlignChArrayFlatMember(member, instance, targetInstance, accessPath, channelIndex);
         var (tag, paramRaw, _) = samples.First();
 
         uint paramBits;
@@ -5830,7 +5993,7 @@ public sealed class LlTestCaseGenerator
         }
 
         var channelTag = accessPath.ArrayIndexExpr is not null
-            ? $"ch{channelRaw}->SLV{channelIndex}"
+            ? $"ch{channelRaw}->{channelIndex}"
             : (accessPath.NestedPrefix ?? "flat");
         var fieldLabel = fieldName;
         var model = BaseModel(fn);
@@ -7003,8 +7166,8 @@ public sealed class LlTestCaseGenerator
             return results;
         }
 
-        // GetBaudRateHz: (PclkHz + reg/2) / reg.
-        if (fn.FunctionName.Contains("GetBaudRateHz", StringComparison.OrdinalIgnoreCase))
+        // GetBaudRate / GetBaudRateHz: (PclkHz + reg/2) / reg. Not GetBaudRateDivider.
+        if (IsUartBaudRateHzApi(fn.FunctionName, set: false))
         {
             var baudShift = ReadBitShiftPattern.Match(body);
             if (baudShift.Success
@@ -7034,7 +7197,7 @@ public sealed class LlTestCaseGenerator
                 results.Add(BuildReadCheckModel(
                     fn, instance, parameters, "BAUD", seed, expected,
                     nameSuffix: "BAUD.div/hz/read-check",
-                    detail: $"BaudRateHz：div={div} Pclk={pclk} → {expected}",
+                    detail: $"BaudRate：div={div} Pclk={pclk} → {expected}",
                     notes: "读校验：波特率 Hz 换算。虚拟环境。"));
                 return results;
             }
@@ -8082,6 +8245,83 @@ public sealed class LlTestCaseGenerator
             return results;
         }
 
+        // (READ_REG(reg) & Msk) >> Pos — GetRxClockStretchingMode (MSTCH).
+        var readRegShift = Regex.Match(
+            body,
+            @"\(\s*READ_REG\s*\(\s*(?<path>[^)]+?)\s*\)\s*&\s*(?<msk>[A-Za-z0-9_]+_Msk)\s*\)\s*>>\s*(?<pos>[A-Za-z0-9_]+_Pos)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (readRegShift.Success)
+        {
+            _ = TryParseRegAccessPath(readRegShift.Groups["path"].Value.Trim(), out var rsPath);
+            var rsMember = string.IsNullOrEmpty(rsPath.LeafMember)
+                ? readRegShift.Groups["path"].Value.Trim()
+                : rsPath.LeafMember;
+            var rsMsk = readRegShift.Groups["msk"].Value;
+            var rsPosMacro = readRegShift.Groups["pos"].Value;
+            rsMember = ResolveMemberAlignedToMask(rsMember, rsMsk, out _, out var rsNote);
+            var rsInst = ResolveNestedInstance(instance, rsPath, 0, rsMsk);
+            uint rsMask = 0;
+            if (!TryParseUintDefineFromFileCandidates(fn.FilePath, rsMsk, out rsMask) || rsMask == 0)
+                rsMask = await ResolveClearMaskAsync(db, fn, rsMember, rsMsk, ct);
+            if (rsMask != 0)
+            {
+                var rsPos = TryParseUintDefineFromFileCandidates(fn.FilePath, rsPosMacro, out var rsPosLit)
+                    ? (int)rsPosLit
+                    : PosFromMask(rsMask);
+                const uint rsField = 1u;
+                var rsInitial = (rsField << rsPos) & rsMask;
+                var rsExpected = rsField;
+                results.Add(BuildReadCheckModel(
+                    fn, rsInst,
+                    PrepareReadParameters(fn, instance, rsInst, CloneParams()),
+                    rsMember, rsInitial, rsExpected,
+                    nameSuffix: $"{rsMember}.{StripMaskSuffix(rsMsk)}/seed/read-check",
+                    detail:
+                    $"(READ_REG&{rsMsk})>>{rsPosMacro}：Initial=0x{rsInitial:X} Expected=0x{rsExpected:X}；{rsNote}",
+                    notes: "读校验：READ_REG 掩码右移字段。虚拟环境。"));
+                return results;
+            }
+        }
+
+        // READ_REG(reg) & (A_Msk|B_Msk|…) — GetMode (PMEN|SMHEN|SMARPEN), return raw bits.
+        var readRegOrMask = Regex.Match(
+            body,
+            @"READ_REG\s*\(\s*(?<path>[^)]+?)\s*\)\s*&\s*\(\s*(?<mskexpr>[^)]*?_Msk[^)]*)\)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (readRegOrMask.Success && readRegOrMask.Groups["mskexpr"].Value.Contains('|'))
+        {
+            _ = TryParseRegAccessPath(readRegOrMask.Groups["path"].Value.Trim(), out var orPath);
+            var orMember = string.IsNullOrEmpty(orPath.LeafMember)
+                ? readRegOrMask.Groups["path"].Value.Trim()
+                : orPath.LeafMember;
+            uint orMaskBits = 0;
+            foreach (Match tok in ChipFieldMskToken.Matches(readRegOrMask.Groups["mskexpr"].Value))
+            {
+                if (TryParseUintDefineFromFileCandidates(fn.FilePath, tok.Groups["tok"].Value, out var bit)
+                    && bit != 0)
+                    orMaskBits |= bit;
+                else
+                    orMaskBits |= await ResolveClearMaskAsync(db, fn, orMember, tok.Groups["tok"].Value, ct);
+            }
+
+            if (orMaskBits != 0)
+            {
+                var orInst = ResolveNestedInstance(instance, orPath, 0, null);
+                // Seed one mode bit (lowest) so return equals that bit value (not boolean).
+                var seedBit = LowestSetBit(orMaskBits);
+                if (seedBit == 0) seedBit = orMaskBits;
+                results.Add(BuildReadCheckModel(
+                    fn, orInst,
+                    PrepareReadParameters(fn, instance, orInst, CloneParams()),
+                    orMember, seedBit, seedBit,
+                    nameSuffix: $"{orMember}.OR_MSK/seed/read-check",
+                    detail:
+                    $"READ_REG&OR_MSK：Initial=0x{seedBit:X} Mask=0x{orMaskBits:X} Expected=0x{seedBit:X}",
+                    notes: "读校验：多模式位 OR 掩码返回原位。虚拟环境。"));
+                return results;
+            }
+        }
+
         // Full register READ_REG — optionally masked with &_Val (GetPrescaler: READ_REG(PSCR)&PSC_Val).
         // Skip REG_OFFSET forms (handled above); do not use bare "OFFSET" — that false-hit
         // LL_HRPWM_PWMx_NUMS-style tokens historically.
@@ -8108,6 +8348,7 @@ public sealed class LlTestCaseGenerator
 
             const uint channelRaw = 0;
             var targetInstance = ResolveNestedInstance(instance, regPath, channelRaw, null);
+            member = AlignChArrayFlatMember(member, instance, targetInstance, regPath, channelRaw);
             uint preload = 0x1u;
             uint expected = preload;
             // Gate + bounded path: nested PWM[(Pwmx)%N] makes
@@ -8168,6 +8409,10 @@ public sealed class LlTestCaseGenerator
         string detail,
         string notes)
     {
+        // uint8_t getters truncate READ_BIT_SHIFT results (SPI GetSlaveUnderrunData vs 16-bit UDRDR).
+        if (TryIntegerTypeMaxValue(fn.ReturnType, out var retMax))
+            expectedReturn &= retMax;
+
         var model = BaseModel(fn);
         model.Name = $"{fn.FunctionName}/{instance}/{nameSuffix}";
         model.Status = nameof(LlTestCaseStatus.Ready);
@@ -8192,6 +8437,76 @@ public sealed class LlTestCaseGenerator
             ? $"读校验：先写寄存器 0x{initial:X}，再调用 Get 校验返回 0x{expectedReturn:X}。"
             : notes;
         return model;
+    }
+
+    /// <summary>
+    /// F561 <c>LL_UART_SetBaudRate</c> / <c>GetBaudRate</c> (and *Hz variants) convert
+    /// PCLK↔divider. Exclude raw <c>*BaudRateDivider</c> APIs.
+    /// </summary>
+    private static bool IsUartBaudRateHzApi(string? functionName, bool set)
+    {
+        if (string.IsNullOrWhiteSpace(functionName)) return false;
+        if (functionName.Contains("Divider", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (set)
+            return functionName.Contains("SetBaudRate", StringComparison.OrdinalIgnoreCase);
+        return functionName.Contains("GetBaudRate", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Narrow WRITE expected when payload formal is narrower than chip field mask
+    /// (e.g. <c>uint8_t Data</c> with <c>SPI0_UDRDR_UDRDR_Msk=0xFFFF</c>).
+    /// </summary>
+    private static uint ClampExpectedToPayloadIntegerWidth(
+        IEnumerable<LlTestParameterValue> parameters, uint expected, uint fieldMask)
+    {
+        foreach (var p in parameters)
+        {
+            if (p.Type.Contains('*', StringComparison.Ordinal)) continue;
+            if (!TryIntegerTypeMaxValue(p.Type, out var max)) continue;
+            if (max >= 0xFFFFFFFFu) continue;
+            var clamped = expected & max;
+            if (clamped == 0)
+                clamped = fieldMask == 0 ? max : (fieldMask & max);
+            if (clamped == 0) clamped = 1u;
+            return clamped;
+        }
+
+        return expected;
+    }
+
+    /// <summary>Max value representable in a C integer typedef used as LL arg/return (not pointers).</summary>
+    private static bool TryIntegerTypeMaxValue(string? cType, out uint maxValue)
+    {
+        maxValue = 0;
+        if (string.IsNullOrWhiteSpace(cType)) return false;
+        var t = Regex.Replace(cType, @"\b(const|volatile)\b", " ", RegexOptions.IgnoreCase).Trim();
+        if (t.Contains('*', StringComparison.Ordinal)) return false;
+        if (Regex.IsMatch(t, @"\b(uint8_t|uint8|unsigned\s+char)\b", RegexOptions.IgnoreCase))
+        {
+            maxValue = 0xFFu;
+            return true;
+        }
+
+        if (Regex.IsMatch(t, @"\b(int8_t|int8|signed\s+char)\b", RegexOptions.IgnoreCase))
+        {
+            maxValue = 0xFFu; // bit pattern width for register payloads
+            return true;
+        }
+
+        if (Regex.IsMatch(t, @"\b(uint16_t|uint16|unsigned\s+short)\b", RegexOptions.IgnoreCase))
+        {
+            maxValue = 0xFFFFu;
+            return true;
+        }
+
+        if (Regex.IsMatch(t, @"\b(int16_t|int16|short)\b", RegexOptions.IgnoreCase))
+        {
+            maxValue = 0xFFFFu;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>expected = (initial &amp; mask) &gt;&gt; pos</summary>
@@ -8814,14 +9129,20 @@ public sealed class LlTestCaseGenerator
 
         if (!isLlAlias && TryFieldNameFromMskMacro(mskMacro, member, out var fieldName))
         {
-            var field = await FindRegisterFieldAsync(db, fn.SdkProjectId, member, fieldName, ct);
-            if (field?.Mask is uint m && m != 0)
+            // Prefer peri from the chip mask (I2C0_ENABLE_LOOP_Msk) so SPI ENABLE.LOOP
+            // (0x80) cannot win over I2C ENABLE.LOOP (0x800000) via bare TypeDef ordering.
+            TryPeriPrefixFromMask(mskMacro, out var maskPeri);
+            var field = await FindRegisterFieldAsync(
+                db, fn.SdkProjectId, member, fieldName, ct, preferredPeri: maskPeri);
+            if (field?.Mask is uint m && m != 0
+                && IsSameMaskPeriFamily(field.MskMacroName, mskMacro))
                 return m;
         }
 
         // Chip/header literal: HRPWM_MST_MCR1_BDMADIS_Msk (0x80000000UL) — required when DB
         // has no RegisterFields yet (nested Master.MCR1 banks often missing from scan).
         // Skip literal parse for LL_* aliases: body is (A_Msk|B_Msk) without a hex constant.
+        // Also the authoritative path when DB returned a cross-peri LOOP/ENABLE collision.
         if (!isLlAlias)
         {
             foreach (var path in CandidateDefineFiles(fn.FilePath, null))
@@ -8879,7 +9200,8 @@ public sealed class LlTestCaseGenerator
     }
 
     private static async Task<RegisterField?> FindRegisterFieldAsync(
-        AppDbContext db, Guid sdkProjectId, string member, string fieldName, CancellationToken ct)
+        AppDbContext db, Guid sdkProjectId, string member, string fieldName, CancellationToken ct,
+        string? preferredPeri = null)
     {
         var rows = await db.RegisterFields.AsNoTracking()
             .Include(f => f.RegisterDefinition)
@@ -8889,15 +9211,51 @@ public sealed class LlTestCaseGenerator
                         && f.RegisterDefinition.MemberName == member
                         && f.Mask != null)
             .ToListAsync(ct);
+        if (rows.Count == 0) return null;
+
+        var periFam = string.IsNullOrWhiteSpace(preferredPeri)
+            ? null
+            : Regex.Replace(preferredPeri, @"\d+$", "");
+
         return rows
             .OrderBy(f =>
             {
                 var s = f.RegisterDefinition!.StructName;
-                if (s.EndsWith("_TypeDef", StringComparison.Ordinal)) return 0;
-                if (s.StartsWith("ADC", StringComparison.OrdinalIgnoreCase)) return 1;
-                return 2;
+                if (!string.IsNullOrWhiteSpace(preferredPeri)
+                    && s.StartsWith(preferredPeri, StringComparison.OrdinalIgnoreCase))
+                    return 0;
+                if (!string.IsNullOrWhiteSpace(periFam)
+                    && s.StartsWith(periFam, StringComparison.OrdinalIgnoreCase))
+                    return 1;
+                // Prefer numbered instance structs (I2C0_Type) over bare TypeDef when peri known —
+                // SPI_TypeDef.ENABLE.LOOP must not beat I2C0_Type.ENABLE.LOOP.
+                if (!string.IsNullOrWhiteSpace(periFam)
+                    && s.EndsWith("_TypeDef", StringComparison.Ordinal)
+                    && !s.StartsWith(periFam, StringComparison.OrdinalIgnoreCase))
+                    return 9;
+                if (s.EndsWith("_TypeDef", StringComparison.Ordinal)) return 2;
+                if (s.StartsWith("ADC", StringComparison.OrdinalIgnoreCase)) return 3;
+                return 4;
             })
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// True when DB field macro and requested chip mask share a peri family
+    /// (I2C0 vs I2C1 OK; SPI0 vs I2C0 reject). Empty DB macro → accept (legacy rows).
+    /// </summary>
+    private static bool IsSameMaskPeriFamily(string? fieldMskMacro, string? askedMskMacro)
+    {
+        if (string.IsNullOrWhiteSpace(fieldMskMacro) || string.IsNullOrWhiteSpace(askedMskMacro))
+            return true;
+        if (fieldMskMacro.Equals(askedMskMacro, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!TryPeriPrefixFromMask(fieldMskMacro, out var fieldPeri)
+            || !TryPeriPrefixFromMask(askedMskMacro, out var askPeri))
+            return true;
+        var fieldFam = Regex.Replace(fieldPeri, @"\d+$", "");
+        var askFam = Regex.Replace(askPeri, @"\d+$", "");
+        return fieldFam.Equals(askFam, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ResolveLlHeaderPath(string? filePath)
@@ -9343,6 +9701,14 @@ public sealed class LlTestCaseGenerator
 
             if (!string.IsNullOrWhiteSpace(periFromMask))
             {
+                // IQDIV-style: one TypeDef with CH[n].REG inside; chip flat map is CRn/DNDLn on IQDIV.
+                // Do NOT invent IQDIV0 — channel belongs on the member name, not the instance.
+                if (path.NestedPrefix is not null
+                    && path.NestedPrefix.Equals("CH", StringComparison.OrdinalIgnoreCase)
+                    && !periFromMask.StartsWith("DMA", StringComparison.OrdinalIgnoreCase)
+                    && !Regex.IsMatch(periFromMask, @"\d+$"))
+                    return periFromMask;
+
                 var bank = Regex.Replace(periFromMask, @"\d+$", channelIndex.ToString());
                 if (!bank.Equals(periFromMask, StringComparison.Ordinal)
                     || Regex.IsMatch(periFromMask, @"\d+$"))
@@ -10281,6 +10647,30 @@ public sealed class LlTestCaseGenerator
                || string.Equals(instance, "HRPWM", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Map LL <c>CH[n].DNDL</c> leaf to chip flat <c>DNDLn</c> when the virtual MCU keeps one
+    /// instance (IQDIV) with channel-suffixed members. Skip when the channel already became the
+    /// instance (DMA0.CTR).
+    /// </summary>
+    private static string AlignChArrayFlatMember(
+        string member,
+        string fallbackInstance,
+        string targetInstance,
+        RegAccessPath path,
+        uint channelIndex)
+    {
+        if (string.IsNullOrWhiteSpace(member)) return member;
+        if (path.ArrayIndexExpr is null) return member;
+        if (!string.Equals(path.NestedPrefix, "CH", StringComparison.OrdinalIgnoreCase))
+            return member;
+        if (Regex.IsMatch(member, @"\d+$")) return member;
+        // Channel absorbed into instance name (DMA0): keep bare member.
+        if (!string.Equals(targetInstance, fallbackInstance, StringComparison.OrdinalIgnoreCase)
+            && Regex.IsMatch(targetInstance, @"\d+$"))
+            return member;
+        return member + channelIndex;
+    }
+
+    /// <summary>
     /// Chip mask embeds the register (<c>DAC0_CR_OEN_Msk</c> → CR). If body uses a different
     /// <c>->Member</c>, assert on the mask's register so the mismatch fails the test.
     /// </summary>
@@ -10421,6 +10811,17 @@ public sealed class LlTestCaseGenerator
     private static bool IsClearLike(string name)
         => name.Contains("Clear", StringComparison.OrdinalIgnoreCase)
            || name.Contains("ResetOutput", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <c>LL_I2C_Enable</c> / <c>LL_SPI_Disable</c> — no feature suffix after Enable/Disable.
+    /// Token "Enable" otherwise matches every chip <c>*_ENABLE_*_Msk</c> (PMEN over I2CEN).
+    /// </summary>
+    private static bool IsBarePeripheralEnableDisable(string? functionName)
+        => !string.IsNullOrWhiteSpace(functionName)
+           && Regex.IsMatch(
+               functionName,
+               @"^LL_[A-Za-z0-9]+_(?:Enable|Disable)$",
+               RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static string? SuggestGpioReadCompanion(string writeName)
     {

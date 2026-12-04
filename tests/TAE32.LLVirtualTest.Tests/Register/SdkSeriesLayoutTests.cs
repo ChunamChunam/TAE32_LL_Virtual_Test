@@ -42,6 +42,25 @@ public class SdkSeriesLayoutTests
         probe.MissingExpected.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("TAE32G58xx", "tae32g58xx")]
+    [InlineData("TAE32F561x", "tae32f561x")]
+    [InlineData("tae32f561x_ll_gpio.h", "tae32f561x")]
+    [InlineData("TAE32F561x_LL_Driver", "tae32f561x")]
+    public void ToFamilyId_NormalizesSelectedChipTokens(string token, string expected)
+    {
+        SdkSeriesLayout.ToFamilyId(token).Should().Be(expected);
+        SdkSeriesLayout.NormalizeChipModel(token).Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void ResolveChipModel_PrefersHintOverFallbackConstant()
+    {
+        var model = SdkSeriesLayout.ResolveChipModel(sdkRootPath: null, chipModelHint: "TAE32F561x");
+        model.Should().Be("TAE32F561x");
+        model.Should().NotBe(SdkSeriesLayout.FallbackChipModel);
+    }
+
     [Fact]
     public void Discover_F561x_FindsDeviceAndLl()
     {

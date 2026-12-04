@@ -338,7 +338,24 @@ public sealed class LlShiftStaticAnalyzer
         if (!string.IsNullOrWhiteSpace(macroName)
             && macroName.Contains("_" + targetMember + "_", StringComparison.OrdinalIgnoreCase))
             return true;
+        // IQDIV CH[n].CR + IQDIV_CR0_*_Msk: LL leaf CR ≡ chip flat/channel-suffixed CR0.
+        if (ChannelSuffixedRegisterAliases(targetMember, registerHint))
+            return true;
         return false;
+    }
+
+    /// <summary>True when one side is <c>CR</c> and the other is <c>CR0</c>/<c>CR1</c> (same stem + digit).</summary>
+    internal static bool ChannelSuffixedRegisterAliases(string a, string b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+        return StemMatchesChannelSuffix(a, b) || StemMatchesChannelSuffix(b, a);
+    }
+
+    private static bool StemMatchesChannelSuffix(string stem, string maybeSuffixed)
+    {
+        var m = Regex.Match(maybeSuffixed, @"^([A-Za-z_]+?)(\d+)$");
+        return m.Success
+               && string.Equals(m.Groups[1].Value, stem, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void AnalyzeShiftsInExpression(
